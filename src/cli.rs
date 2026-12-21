@@ -146,6 +146,10 @@ pub struct ScanArgs {
     #[arg(long)]
     pub separate_pages: bool,
 
+    /// Outer white page margin in mm for combined layouts (default: 0 for tight edges)
+    #[arg(long, default_value_t = 0.0)]
+    pub margin: f64,
+
     /// Override output file format (pdf, png, or jpeg)
     #[arg(long, value_enum)]
     pub format: Option<CliFormat>,

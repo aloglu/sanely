@@ -288,6 +288,7 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
             auto_crop,
             args.single_sided,
             args.separate_pages,
+            args.margin,
             &mut raw_paths,
             &mut pages,
         )?;
@@ -397,6 +398,7 @@ fn run_id_workflow(
     auto_crop: bool,
     single_sided: bool,
     separate_pages: bool,
+    outer_margin_mm: f64,
     raw_paths: &mut Vec<PathBuf>,
     pages: &mut Vec<ScannedPage>,
 ) -> Result<()> {
@@ -434,7 +436,7 @@ fn run_id_workflow(
             dpi: req.dpi,
         });
     } else {
-        let combined = compose_id_front_and_back(&front, &back, req.dpi);
+        let combined = compose_id_front_and_back(&front, &back, req.dpi, outer_margin_mm);
         pages.push(ScannedPage {
             image: combined,
             dpi: req.dpi,

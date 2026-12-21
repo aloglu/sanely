@@ -9,8 +9,10 @@ const DETECT_MAX_DIM: u32 = 640;
 const MIN_OBJECT_SIDE_MM: f64 = 18.0;
 /// Maximum aspect ratio for a valid scanned object (filters thin glass bezel shadows).
 const MAX_ASPECT_RATIO: f64 = 10.0;
-/// Outward padding in mm added around the detected rectangle so rounded corners never clip.
-const EDGE_PADDING_MM: f64 = 0.6;
+/// Outward padding in mm added by Pass 1 so Pass 2 has clean background around all 4 edges to find the exact sharp transition.
+const COARSE_PADDING_MM: f64 = 2.0;
+/// Maximum distance (in mm) Pass 2 is allowed to trim inward from each coarse edge.
+const MAX_REFINE_TRIM_MM: f64 = 4.5;
 /// Minimum color distance floor so uniform lids do not trigger on sensor noise.
 const MIN_BG_DISTANCE: f64 = 22.0;
 
@@ -123,7 +125,7 @@ pub fn detect_and_crop(img: &DynamicImage, dpi: u32, allow_multiple: bool) -> De
     }
 
     let inv_scale = 1.0 / scale;
-    let pad_px = EDGE_PADDING_MM * (dpi.max(50) as f64 / MM_PER_INCH);
+    let pad_px = COARSE_PADDING_MM * (dpi.max(50) as f64 / MM_PER_INCH);
 
     let mut outputs = Vec::with_capacity(boxes.len());
     for (_, b) in boxes {
@@ -134,11 +136,144 @@ pub fn detect_and_crop(img: &DynamicImage, dpi: u32, allow_multiple: bool) -> De
             height: b.height * inv_scale + 2.0 * pad_px,
             angle_rad: b.angle_rad,
         };
-        let cropped = extract_rotated_box(&rgb, &full_box, bg_rgb);
-        outputs.push(DynamicImage::ImageRgb8(cropped));
+        let coarse = extract_rotated_box(&rgb, &full_box, bg_rgb);
+        let refined = refine_straight_edges(&coarse, bg_rgb, dpi);
+        outputs.push(DynamicImage::ImageRgb8(refined));
     }
 
     DetectionOutcome::Cropped(outputs)
+}
+
+/// Pass 2: Full-resolution edge refinement on an already-straightened crop.
+/// Measures the middle 60% of each side (avoiding rounded corners) to trim past soft scanner
+/// shadows right up to the sharp edge of the object.
+fn refine_straight_edges(img: &RgbImage, bg: Rgb<u8>, dpi: u32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    if w < 40 || h < 40 {
+        return img.clone();
+    }
+
+    let px_per_mm = dpi.max(50) as f64 / MM_PER_INCH;
+    let max_trim_x = ((MAX_REFINE_TRIM_MM * px_per_mm).round() as u32).min(w / 8);
+    let max_trim_y = ((MAX_REFINE_TRIM_MM * px_per_mm).round() as u32).min(h / 8);
+
+    let mid_x_start = w / 5;
+    let mid_x_end = w - w / 5;
+    let mid_y_start = h / 5;
+    let mid_y_end = h - h / 5;
+
+    let top = find_edge_trim(max_trim_y, |i| {
+        row_stats(img, i, mid_x_start, mid_x_end, bg)
+    });
+    let bottom = find_edge_trim(max_trim_y, |i| {
+        row_stats(img, h - 1 - i, mid_x_start, mid_x_end, bg)
+    });
+    let left = find_edge_trim(max_trim_x, |i| {
+        col_stats(img, i, mid_y_start, mid_y_end, bg)
+    });
+    let right = find_edge_trim(max_trim_x, |i| {
+        col_stats(img, w - 1 - i, mid_y_start, mid_y_end, bg)
+    });
+
+    let new_w = w.saturating_sub(left + right);
+    let new_h = h.saturating_sub(top + bottom);
+    if new_w < 20 || new_h < 20 {
+        return img.clone();
+    }
+
+    image::imageops::crop_imm(img, left, top, new_w, new_h).to_image()
+}
+
+/// Returns (median RGB distance from background, median perpendicular gradient) for one row.
+fn row_stats(img: &RgbImage, y: u32, x_start: u32, x_end: u32, bg: Rgb<u8>) -> (f64, f64) {
+    let h = img.height();
+    let y_prev = y.saturating_sub(1);
+    let y_next = (y + 1).min(h - 1);
+    let mut dists = Vec::with_capacity((x_end - x_start) as usize);
+    let mut grads = Vec::with_capacity((x_end - x_start) as usize);
+
+    for x in x_start..x_end {
+        dists.push(color_distance(img.get_pixel(x, y), &bg));
+        grads.push(color_distance(
+            img.get_pixel(x, y_prev),
+            img.get_pixel(x, y_next),
+        ));
+    }
+
+    (median_f64(&mut dists), median_f64(&mut grads))
+}
+
+/// Returns (median RGB distance from background, median perpendicular gradient) for one column.
+fn col_stats(img: &RgbImage, x: u32, y_start: u32, y_end: u32, bg: Rgb<u8>) -> (f64, f64) {
+    let w = img.width();
+    let x_prev = x.saturating_sub(1);
+    let x_next = (x + 1).min(w - 1);
+    let mut dists = Vec::with_capacity((y_end - y_start) as usize);
+    let mut grads = Vec::with_capacity((y_end - y_start) as usize);
+
+    for y in y_start..y_end {
+        dists.push(color_distance(img.get_pixel(x, y), &bg));
+        grads.push(color_distance(
+            img.get_pixel(x_prev, y),
+            img.get_pixel(x_next, y),
+        ));
+    }
+
+    (median_f64(&mut dists), median_f64(&mut grads))
+}
+
+fn median_f64(vals: &mut [f64]) -> f64 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    vals.sort_by(|a, b| a.total_cmp(b));
+    vals[vals.len() / 2]
+}
+
+/// Finds how many pixels to trim inward on one side to land on the sharp card edge, skipping soft shadows.
+fn find_edge_trim<F>(max_trim: u32, line_fn: F) -> u32
+where
+    F: Fn(u32) -> (f64, f64),
+{
+    if max_trim < 4 {
+        return 0;
+    }
+
+    let stats: Vec<(f64, f64)> = (0..max_trim).map(line_fn).collect();
+
+    // If the outer line is already clearly inside the object, do not trim this side.
+    if stats[0].0 > 55.0 {
+        return 0;
+    }
+
+    let outer_dist = stats[0].0.min(stats[1].0);
+
+    // Look for the sharpest real edge transition where the interior past it clearly leaves the background/shadow.
+    let mut best_grad = 0.0;
+    let mut best_idx: Option<u32> = None;
+
+    for i in 1..(max_trim.saturating_sub(2) as usize) {
+        let (_, grad) = stats[i];
+        let interior_dist = stats[i + 2].0;
+        if grad >= 12.0 && interior_dist > outer_dist + 12.0 && grad > best_grad {
+            best_grad = grad;
+            best_idx = Some(i as u32);
+        }
+    }
+
+    if let Some(idx) = best_idx {
+        return idx;
+    }
+
+    // Fallback: first line that clearly crosses above soft shadow brightness.
+    let shadow_cutoff = (outer_dist + 24.0).max(40.0);
+    for (i, (dist, _)) in stats.iter().enumerate() {
+        if *dist >= shadow_cutoff {
+            return i as u32;
+        }
+    }
+
+    0
 }
 
 /// Normalizes an ID card image to landscape orientation (width >= height) if it was scanned vertically.
@@ -150,16 +285,21 @@ pub fn normalize_landscape(img: DynamicImage) -> DynamicImage {
     }
 }
 
-/// Composes front and back ID card scans neatly centered on one clean white page.
-/// Page dimensions and spacing are derived directly from the card sizes and DPI.
-pub fn compose_id_front_and_back(front: &DynamicImage, back: &DynamicImage, dpi: u32) -> DynamicImage {
+/// Composes front and back ID card scans neatly stacked on one clean white page.
+/// Outer margin is configurable in mm (0 mm for tight edges); a small 4 mm divider separates front and back.
+pub fn compose_id_front_and_back(
+    front: &DynamicImage,
+    back: &DynamicImage,
+    dpi: u32,
+    outer_margin_mm: f64,
+) -> DynamicImage {
     let f = normalize_landscape(front.clone()).to_rgb8();
     let b = normalize_landscape(back.clone()).to_rgb8();
 
     let card_w = f.width().max(b.width());
     let px_per_mm = dpi.max(50) as f64 / MM_PER_INCH;
-    let margin = (10.0 * px_per_mm).round() as u32;
-    let gap = (8.0 * px_per_mm).round() as u32;
+    let margin = (outer_margin_mm.max(0.0) * px_per_mm).round() as u32;
+    let gap = (4.0 * px_per_mm).round() as u32;
 
     let canvas_w = card_w + 2 * margin;
     let canvas_h = f.height() + b.height() + gap + 2 * margin;
@@ -502,8 +642,14 @@ mod tests {
                 let qy = v.abs() - (hh - corner_r);
                 let outside = qx.max(0.0).hypot(qy.max(0.0));
                 let inside = qx.max(qy).min(0.0);
-                if outside + inside <= corner_r {
+                let sdf = outside + inside - corner_r;
+                if sdf <= 0.0 {
                     img.put_pixel(x, y, Rgb([40, 110, 190]));
+                } else if sdf <= 12.0 {
+                    // Simulate a ~2 mm soft scanner shadow halo around the card edges.
+                    let t = sdf / 12.0;
+                    let shade = (212.0 + t * 36.0).round() as u8;
+                    img.put_pixel(x, y, Rgb([shade, shade, shade]));
                 }
             }
         }
@@ -512,15 +658,23 @@ mod tests {
 
     #[test]
     fn crops_and_straightens_tilted_rounded_id_anywhere_on_bed() {
-        // 150 DPI => ~5.9 px/mm. Bed ~120x160mm (708x944), card ~85x54mm (502x319) tilted 12 deg.
+        // 150 DPI => ~5.9 px/mm. Bed ~120x160mm (708x944), card ~85x54mm (502x319) tilted 12 deg + 2mm shadow.
         let bed = synthetic_bed_with_rounded_card(708, 944, 420.0, 620.0, 502.0, 319.0, 22.0, 12.0);
         let outcome = detect_and_crop(&bed, 150, false);
         match outcome {
             DetectionOutcome::Cropped(items) => {
                 assert_eq!(items.len(), 1);
                 let cropped = &items[0];
-                assert!((cropped.width() as i32 - 502).abs() <= 20, "width={}", cropped.width());
-                assert!((cropped.height() as i32 - 319).abs() <= 20, "height={}", cropped.height());
+                assert!(
+                    (cropped.width() as i32 - 502).abs() <= 6,
+                    "expected ~502, got width={}",
+                    cropped.width()
+                );
+                assert!(
+                    (cropped.height() as i32 - 319).abs() <= 6,
+                    "expected ~319, got height={}",
+                    cropped.height()
+                );
             }
             DetectionOutcome::FallbackOriginal => panic!("Expected card to be detected and cropped"),
         }
@@ -559,8 +713,8 @@ mod tests {
     fn composes_front_and_back_id_on_single_page() {
         let front = DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 190, Rgb([30, 80, 160])));
         let back = DynamicImage::ImageRgb8(RgbImage::from_pixel(190, 300, Rgb([160, 80, 30])));
-        let page = compose_id_front_and_back(&front, &back, 150);
-        assert!(page.width() > 300);
+        let page = compose_id_front_and_back(&front, &back, 150, 0.0);
+        assert_eq!(page.width(), 300);
         assert!(page.height() > 380);
     }
 }
