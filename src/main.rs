@@ -535,7 +535,7 @@ fn print_quick_guide() {
     println!(
         "{}  {}",
         ui::title(&format!("sanely v{}", self_manage::CURRENT_VERSION)),
-        ui::dim("Sane command-line scanning for Linux, powered by SANE")
+        ui::dim("Linux command-line scanner built on SANE")
     );
     println!();
 

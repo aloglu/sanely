@@ -42,7 +42,7 @@ need_cmd curl
 need_cmd sha256sum
 need_cmd uname
 
-printf '%ssanely%s  %sSane command-line scanning for Linux, powered by SANE%s\n\n' \
+printf '%ssanely%s  %sLinux command-line scanner built on SANE%s\n\n' \
   "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"

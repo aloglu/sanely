@@ -1,8 +1,6 @@
 # sanely
 
-Sane command-line scanning for Linux, powered by SANE.
-
-Scan documents, IDs, passports, and photographs with simple commands—including place-anywhere smart cropping, straightening, multi-page PDFs, optional searchable text (OCR), and processing of existing files.
+A Linux command-line scanner built on SANE, with presets, automatic cropping, multi-page PDFs, and optional OCR.
 
 ## Install
 
@@ -40,13 +38,16 @@ Run `sanely` with no arguments for a short quick-start card, or `sanely --help` 
 
 `sanely` builds on great open-source tools and Rust libraries:
 
-* [SANE (`scanimage`)](https://gitlab.com/sane-project/backends) — Scanner hardware backend
-* [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) & [`tessdata_best`](https://github.com/tesseract-ocr/tessdata_best) — Optional searchable PDFs
-* [Poppler (`pdftoppm`)](https://gitlab.freedesktop.org/poppler/poppler) — Optional existing PDF input
-* [`clap`](https://github.com/clap-rs/clap) — Command-line parsing
-* [`image`](https://github.com/image-rs/image) — Image decoding, encoding, and processing
-* [`pdf-writer`](https://github.com/typst/pdf-writer) — Pure-Rust PDF generation
-* [`indicatif`](https://github.com/console-rs/indicatif), [`dialoguer`](https://github.com/console-rs/dialoguer), and [`owo-colors`](https://github.com/owo-colors/owo-colors) — Terminal spinners, prompts, and styling
+* [SANE](https://gitlab.com/sane-project/backends) — Scanner hardware backend (`scanimage`)
+* [Tesseract](https://github.com/tesseract-ocr/tesseract) — Optional searchable PDFs (OCR)
+* [tessdata_best](https://github.com/tesseract-ocr/tessdata_best) — High-accuracy OCR language models
+* [Poppler](https://gitlab.freedesktop.org/poppler/poppler) — Optional PDF rendering (`pdftoppm`)
+* [clap](https://github.com/clap-rs/clap) — Command-line argument parsing
+* [image](https://github.com/image-rs/image) — Image decoding, encoding, and processing
+* [pdf-writer](https://github.com/typst/pdf-writer) — Pure-Rust PDF generation
+* [indicatif](https://github.com/console-rs/indicatif) — Terminal spinners
+* [dialoguer](https://github.com/console-rs/dialoguer) — Interactive terminal prompts
+* [owo-colors](https://github.com/owo-colors/owo-colors) — Terminal text styling
 
 ## License
 
