@@ -1,6 +1,6 @@
 use anyhow::Result;
 use comfy_table::modifiers::UTF8_ROUND_CORNERS;
-use comfy_table::presets::UTF8_BORDERS_ONLY;
+use comfy_table::presets::UTF8_FULL_CONDENSED;
 use comfy_table::{Cell, Color, ContentArrangement, Table};
 use dialoguer::console::Style as ConsoleStyle;
 use dialoguer::theme::ColorfulTheme;
@@ -29,13 +29,13 @@ fn stdout_wants_color() -> bool {
     io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
 }
 
-/// Creates a clean rounded Unicode table styled consistently across all commands.
+/// Creates a rounded Unicode table styled consistently across all commands.
 pub fn new_table(headers: &[&str]) -> Table {
     let mut table = Table::new();
     table
-        .load_preset(UTF8_BORDERS_ONLY)
+        .load_preset(UTF8_FULL_CONDENSED)
         .apply_modifier(UTF8_ROUND_CORNERS)
-        .set_content_arrangement(ContentArrangement::DynamicFullWidth);
+        .set_content_arrangement(ContentArrangement::Dynamic);
 
     let colored = stdout_wants_color();
     let header_cells: Vec<Cell> = headers
@@ -49,6 +49,16 @@ pub fn new_table(headers: &[&str]) -> Table {
     table
 }
 
+/// Creates a table cell highlighted with the terminal's accent color without breaking column width math.
+pub fn accent_cell(text: &str) -> Cell {
+    let cell = Cell::new(text);
+    if stdout_wants_color() {
+        cell.fg(Color::Cyan)
+    } else {
+        cell
+    }
+}
+
 /// Prints a clean key-value summary table (no header row).
 pub fn print_kv_box(title_text: &str, rows: &[(&str, String)]) {
     let style = Style::new().bold().cyan();
@@ -58,7 +68,7 @@ pub fn print_kv_box(title_text: &str, rows: &[(&str, String)]) {
     );
     let mut table = Table::new();
     table
-        .load_preset(UTF8_BORDERS_ONLY)
+        .load_preset(UTF8_FULL_CONDENSED)
         .apply_modifier(UTF8_ROUND_CORNERS)
         .set_content_arrangement(ContentArrangement::Dynamic);
     let colored = stdout_wants_color();
