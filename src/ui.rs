@@ -1,7 +1,7 @@
 use anyhow::Result;
 use comfy_table::modifiers::UTF8_ROUND_CORNERS;
 use comfy_table::presets::UTF8_FULL_CONDENSED;
-use comfy_table::{Cell, Color, ContentArrangement, Table};
+use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table};
 use dialoguer::console::Style as ConsoleStyle;
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::Select;
@@ -10,11 +10,16 @@ use owo_colors::{OwoColorize, Stream, Style};
 use std::io::{self, IsTerminal, Write};
 use std::time::Duration;
 
+fn stdout_wants_color() -> bool {
+    io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
 fn sanely_prompt_theme() -> ColorfulTheme {
     ColorfulTheme {
-        prompt_prefix: ConsoleStyle::new().cyan().bold().apply_to("?".to_string()),
+        prompt_prefix: ConsoleStyle::new().bold().apply_to("?".to_string()),
         prompt_style: ConsoleStyle::new().bold(),
         success_prefix: ConsoleStyle::new().green().bold().apply_to("✓".to_string()),
+        // Cyan is reserved strictly for active interactive focus.
         active_item_prefix: ConsoleStyle::new().cyan().bold().apply_to("❯".to_string()),
         active_item_style: ConsoleStyle::new().cyan().bold(),
         inactive_item_prefix: ConsoleStyle::new().apply_to(" ".to_string()),
@@ -25,11 +30,7 @@ fn sanely_prompt_theme() -> ColorfulTheme {
     }
 }
 
-fn stdout_wants_color() -> bool {
-    io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
-}
-
-/// Creates a rounded Unicode table styled consistently across all commands.
+/// Creates a rounded Unicode table with plain bold headers (no decorative color).
 pub fn new_table(headers: &[&str]) -> Table {
     let mut table = Table::new();
     table
@@ -37,31 +38,35 @@ pub fn new_table(headers: &[&str]) -> Table {
         .apply_modifier(UTF8_ROUND_CORNERS)
         .set_content_arrangement(ContentArrangement::Dynamic);
 
-    let colored = stdout_wants_color();
+    let styled = stdout_wants_color();
     let header_cells: Vec<Cell> = headers
         .iter()
         .map(|h| {
             let cell = Cell::new(*h);
-            if colored { cell.fg(Color::Cyan) } else { cell }
+            if styled {
+                cell.add_attribute(Attribute::Bold)
+            } else {
+                cell
+            }
         })
         .collect();
     table.set_header(header_cells);
     table
 }
 
-/// Creates a table cell highlighted with the terminal's accent color without breaking column width math.
-pub fn accent_cell(text: &str) -> Cell {
+/// Creates a plain bold cell for primary identifiers (commands, preset names).
+pub fn bold_cell(text: &str) -> Cell {
     let cell = Cell::new(text);
     if stdout_wants_color() {
-        cell.fg(Color::Cyan)
+        cell.add_attribute(Attribute::Bold)
     } else {
         cell
     }
 }
 
-/// Prints a clean key-value summary table (no header row).
+/// Prints a clean key-value summary table (bold title, dimmed keys).
 pub fn print_kv_box(title_text: &str, rows: &[(&str, String)]) {
-    let style = Style::new().bold().cyan();
+    let style = Style::new().bold();
     println!(
         "{}",
         title_text.if_supports_color(Stream::Stdout, |t| t.style(style))
@@ -102,7 +107,7 @@ pub fn print_error(msg: &str) {
 }
 
 pub fn title(text: &str) -> String {
-    let style = Style::new().bold().cyan();
+    let style = Style::new().bold();
     format!(
         "{}",
         text.if_supports_color(Stream::Stdout, |t| t.style(style))
@@ -116,14 +121,15 @@ pub fn dim(text: &str) -> String {
     )
 }
 
-pub fn accent(text: &str) -> String {
+pub fn bold(text: &str) -> String {
+    let style = Style::new().bold();
     format!(
         "{}",
-        text.if_supports_color(Stream::Stdout, |t| t.cyan())
+        text.if_supports_color(Stream::Stdout, |t| t.style(style))
     )
 }
 
-/// Runs a blocking step with a smooth braille spinner on interactive terminals.
+/// Runs a blocking step with a braille spinner on interactive terminals (cyan = active work).
 pub fn with_spinner<T, F>(message: &str, task: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -147,19 +153,29 @@ where
     res
 }
 
-/// Type-to-confirm prompt matching sanely's formatting (no pre-filled default text).
-pub fn confirm_typed(prompt: &str, expected: &str) -> Result<bool> {
-    let q_style = Style::new().cyan().bold();
+/// Strict case-insensitive yes/no prompt for destructive actions (yellow = caution).
+/// Rejects empty Enter and any input other than "yes" or "no".
+pub fn confirm_yes_no(prompt: &str) -> Result<bool> {
+    let q_style = Style::new().yellow().bold();
     let p_style = Style::new().bold();
     let icon = "?".if_supports_color(Stream::Stdout, |t| t.style(q_style));
     let text = prompt.if_supports_color(Stream::Stdout, |t| t.style(p_style));
-    let hint = dim(&format!("(type '{expected}' to continue)"));
+    let hint = dim("(yes/no)");
 
-    print!("{icon} {text} {hint}: ");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    Ok(line.trim().eq_ignore_ascii_case(expected))
+    loop {
+        print!("{icon} {text} {hint}: ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        let bytes = io::stdin().read_line(&mut line)?;
+        if bytes == 0 {
+            return Ok(false);
+        }
+        match line.trim().to_ascii_lowercase().as_str() {
+            "yes" => return Ok(true),
+            "no" => return Ok(false),
+            _ => print_note("Please type 'yes' or 'no'."),
+        }
+    }
 }
 
 /// Interactive arrow-key menu prompt with highlighted active item (falls back to stdin if not a TTY).
@@ -196,7 +212,7 @@ pub fn select_option(prompt: &str, items: &[&str], default: usize) -> Result<usi
 
 /// Simple "press Enter when ready" prompt.
 pub fn wait_for_enter(message: &str) -> Result<()> {
-    let style = Style::new().cyan().bold();
+    let style = Style::new().bold();
     let icon = "→".if_supports_color(Stream::Stdout, |t| t.style(style));
     print!("{icon} {message}");
     io::stdout().flush()?;

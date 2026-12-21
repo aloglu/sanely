@@ -85,7 +85,7 @@ pub fn run_update(check_only: bool) -> Result<()> {
         "New version available: v{latest_clean} (current: v{CURRENT_VERSION})."
     ));
     if check_only {
-        println!("Run {} to install it.", ui::accent("sanely update"));
+        println!("Run {} to install it.", ui::bold("sanely update"));
         return Ok(());
     }
 
@@ -207,7 +207,7 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
             }
         }
         ui::print_kv_box("Uninstall sanely", &rows);
-        if !ui::confirm_typed("Uninstall sanely?", "yes")? {
+        if !ui::confirm_yes_no("Uninstall sanely?")? {
             ui::print_note("Uninstall cancelled.");
             return Ok(());
         }
@@ -218,7 +218,7 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
                 .map(|d| ("Folder", d.display().to_string()))
                 .collect();
             ui::print_kv_box("Settings and OCR data", &dir_rows);
-            remove_data = ui::confirm_typed("Also remove these folders?", "yes")?;
+            remove_data = ui::confirm_yes_no("Also remove these folders?")?;
         }
     }
 
