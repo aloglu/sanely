@@ -110,10 +110,10 @@ fn print_capabilities(caps: &sane::ScannerCapabilities) {
 fn cmd_presets(cfg: &AppConfig) -> Result<()> {
     let presets = cfg.all_presets()?;
     println!(
-        "{:<12} {:<16} {:<6} {:<7} {:<6} {}",
-        "PRESET", "SIZE (cm)", "DPI", "MODE", "FORMAT", "DESCRIPTION"
+        "{:<10} {:<12} {:<5} {:<6} {:<6} {:<6} {}",
+        "PRESET", "SIZE (cm)", "DPI", "MODE", "FORMAT", "CROP", "DESCRIPTION"
     );
-    println!("{}", "-".repeat(78));
+    println!("{}", "-".repeat(84));
     for preset in presets.values() {
         let size = format!(
             "{:.1}x{:.1}",
@@ -121,12 +121,13 @@ fn cmd_presets(cfg: &AppConfig) -> Result<()> {
             preset.height_mm / MM_PER_CM
         );
         println!(
-            "{:<12} {:<16} {:<6} {:<7} {:<6} {}",
+            "{:<10} {:<12} {:<5} {:<6} {:<6} {:<6} {}",
             preset.name,
             size,
             preset.dpi,
             preset.color_mode.as_str(),
             preset.format.as_str(),
+            if preset.auto_crop { "auto" } else { "fixed" },
             preset.description
         );
     }
@@ -247,7 +248,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         .clone()
         .unwrap_or_else(|| cfg.resolve_output_dir());
 
-    let auto_crop = !args.no_crop;
+    let auto_crop = if args.auto_crop {
+        true
+    } else if args.no_crop {
+        false
+    } else {
+        preset.auto_crop
+    };
     // Scan full glass by default when auto-crop is on and the user did not ask for corner fast mode or fixed --size.
     let use_full_bed = auto_crop && args.corner.is_none() && args.size.is_none();
     let corner: AlignmentCorner = args.corner.map(Into::into).unwrap_or(cfg.alignment_corner);

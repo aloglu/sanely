@@ -93,6 +93,7 @@ pub struct Preset {
     pub color_mode: ColorMode,
     pub format: OutputFormat,
     pub workflow: WorkflowKind,
+    pub auto_crop: bool,
 }
 
 /// Returns all built-in presets keyed by lowercase name.
@@ -108,6 +109,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             color_mode: ColorMode::Gray,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
+            auto_crop: false,
         },
         Preset {
             name: "a5".into(),
@@ -118,6 +120,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             color_mode: ColorMode::Gray,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
+            auto_crop: false,
         },
         Preset {
             name: "letter".into(),
@@ -128,6 +131,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             color_mode: ColorMode::Gray,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
+            auto_crop: false,
         },
         Preset {
             name: "id".into(),
@@ -138,6 +142,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             color_mode: ColorMode::Color,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::IdCard,
+            auto_crop: true,
         },
         Preset {
             name: "passport".into(),
@@ -148,6 +153,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             color_mode: ColorMode::Color,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
+            auto_crop: true,
         },
         Preset {
             name: "photo".into(),
@@ -158,6 +164,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             color_mode: ColorMode::Color,
             format: OutputFormat::Png,
             workflow: WorkflowKind::Photo,
+            auto_crop: true,
         },
     ];
 
@@ -209,5 +216,16 @@ mod tests {
         assert!(parse_dimensions_cm("0x5").is_err());
         assert!(parse_dimensions_cm("-10x5").is_err());
         assert!(parse_dimensions_cm("axb").is_err());
+    }
+
+    #[test]
+    fn white_paper_presets_disable_auto_crop_by_default() {
+        let presets = builtin_presets();
+        assert!(!presets["a4"].auto_crop);
+        assert!(!presets["a5"].auto_crop);
+        assert!(!presets["letter"].auto_crop);
+        assert!(presets["id"].auto_crop);
+        assert!(presets["passport"].auto_crop);
+        assert!(presets["photo"].auto_crop);
     }
 }

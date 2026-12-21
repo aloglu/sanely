@@ -34,6 +34,7 @@ pub struct CustomPresetConfig {
     pub format: OutputFormat,
     #[serde(default = "default_workflow")]
     pub workflow: WorkflowKind,
+    pub auto_crop: Option<bool>,
 }
 
 fn default_workflow() -> WorkflowKind {
@@ -180,6 +181,9 @@ ocr_lang = "eng"
                     color_mode: custom.color_mode,
                     format: custom.format,
                     workflow: custom.workflow,
+                    auto_crop: custom
+                        .auto_crop
+                        .unwrap_or(!matches!(custom.workflow, WorkflowKind::Document)),
                 },
             );
         }

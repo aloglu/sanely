@@ -150,8 +150,12 @@ pub struct ScanArgs {
     #[arg(long, value_enum)]
     pub corner: Option<CliCorner>,
 
-    /// Disable automatic straightening and cropping
-    #[arg(long)]
+    /// Enable automatic straightening and cropping (overrides preset default)
+    #[arg(long, conflicts_with = "no_crop")]
+    pub auto_crop: bool,
+
+    /// Disable automatic straightening and cropping (overrides preset default)
+    #[arg(long, conflicts_with = "auto_crop")]
     pub no_crop: bool,
 
     /// Scan only one side of an ID card (skip flip prompt)
