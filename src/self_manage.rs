@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use directories::ProjectDirs;
 use std::env;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -10,6 +10,7 @@ use std::process::Command;
 use std::os::unix::fs::PermissionsExt;
 
 use crate::sane::PrivateWorkspace;
+use crate::ui;
 
 pub const DEFAULT_REPO_SLUG: &str = "aloglu/sanely";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -37,29 +38,30 @@ pub fn run_update(check_only: bool) -> Result<()> {
     let repo = repo_slug();
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
 
-    println!("Checking for updates ({repo})...");
-    let resp = Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: sanely-updater",
-        ])
-        .arg(&api_url)
-        .output()
-        .map_err(|err| {
-            if err.kind() == ErrorKind::NotFound {
-                anyhow::anyhow!("`curl` is required to check for updates.")
-            } else {
-                anyhow::anyhow!("Failed to run `curl`: {err}")
-            }
-        })?;
+    let resp = ui::with_spinner(&format!("Checking for updates ({repo})..."), || {
+        Command::new("curl")
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-H",
+                "User-Agent: sanely-updater",
+            ])
+            .arg(&api_url)
+            .output()
+            .map_err(|err| {
+                if err.kind() == ErrorKind::NotFound {
+                    anyhow::anyhow!("`curl` is required to check for updates.")
+                } else {
+                    anyhow::anyhow!("Failed to run `curl`: {err}")
+                }
+            })
+    })?;
 
     if !resp.status.success() {
         let stderr = String::from_utf8_lossy(&resp.stderr);
@@ -75,11 +77,13 @@ pub fn run_update(check_only: bool) -> Result<()> {
     let latest_clean = latest_tag.trim_start_matches('v');
 
     if !is_newer_version(CURRENT_VERSION, latest_clean) {
-        println!("sanely v{CURRENT_VERSION} is already up to date.");
+        ui::print_success(&format!("sanely v{CURRENT_VERSION} is already up to date."));
         return Ok(());
     }
 
-    println!("New version available: v{latest_clean} (current: v{CURRENT_VERSION}).");
+    ui::print_note(&format!(
+        "New version available: v{latest_clean} (current: v{CURRENT_VERSION})."
+    ));
     if check_only {
         println!("Run `sanely update` to install it.");
         return Ok(());
@@ -91,10 +95,11 @@ pub fn run_update(check_only: bool) -> Result<()> {
     let sums_path = workspace.path().join("SHA256SUMS");
 
     let base_dl = format!("https://github.com/{repo}/releases/download/{latest_tag}");
-    download_https(&format!("{base_dl}/{asset}"), &bin_path)?;
-    download_https(&format!("{base_dl}/SHA256SUMS"), &sums_path)?;
-
-    verify_sha256(&sums_path, asset, workspace.path())?;
+    ui::with_spinner(&format!("Downloading sanely v{latest_clean}..."), || {
+        download_https(&format!("{base_dl}/{asset}"), &bin_path)?;
+        download_https(&format!("{base_dl}/SHA256SUMS"), &sums_path)?;
+        verify_sha256(&sums_path, asset, workspace.path())
+    })?;
 
     #[cfg(unix)]
     {
@@ -123,7 +128,10 @@ pub fn run_update(check_only: bool) -> Result<()> {
         format!("Failed to replace {}", current_exe.display())
     })?;
 
-    println!("Updated sanely to v{latest_clean} at {}.", current_exe.display());
+    ui::print_success(&format!(
+        "Updated sanely to v{latest_clean} at {}.",
+        current_exe.display()
+    ));
     Ok(())
 }
 
@@ -192,24 +200,25 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
     let mut remove_data = purge;
 
     if !assume_yes {
-        println!("This will remove:");
-        println!("  Binary: {}", current_exe.display());
+        let mut rows = vec![("Binary", current_exe.display().to_string())];
         if remove_data {
             for dir in &existing_dirs {
-                println!("  Folder: {}", dir.display());
+                rows.push(("Folder", dir.display().to_string()));
             }
         }
-        if !prompt_yes_no("Continue? [y/N]: ")? {
-            println!("Uninstall cancelled.");
+        ui::print_kv_box("Uninstall sanely", &rows);
+        if !ui::confirm("Continue with uninstall?", false)? {
+            ui::print_note("Uninstall cancelled.");
             return Ok(());
         }
 
         if !remove_data && !existing_dirs.is_empty() {
-            println!("\nFound existing settings and/or OCR data:");
-            for dir in &existing_dirs {
-                println!("  Folder: {}", dir.display());
-            }
-            remove_data = prompt_yes_no("Also remove these folders? [y/N]: ")?;
+            let dir_rows: Vec<(&str, String)> = existing_dirs
+                .iter()
+                .map(|d| ("Folder", d.display().to_string()))
+                .collect();
+            ui::print_kv_box("Settings and OCR data", &dir_rows);
+            remove_data = ui::confirm("Also remove these folders?", false)?;
         }
     }
 
@@ -223,7 +232,7 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
     fs::remove_file(&current_exe)
         .with_context(|| format!("Failed to remove binary {}", current_exe.display()))?;
 
-    println!("sanely has been uninstalled.");
+    ui::print_success("sanely has been uninstalled.");
     if !remove_data && !existing_dirs.is_empty() {
         println!("Kept the following folder(s) (you can delete them manually if you like):");
         for dir in &existing_dirs {
@@ -231,15 +240,6 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn prompt_yes_no(prompt: &str) -> Result<bool> {
-    print!("{prompt}");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    let ans = line.trim().to_ascii_lowercase();
-    Ok(ans == "y" || ans == "yes")
 }
 
 pub fn extract_tag_name(json: &str) -> Option<String> {

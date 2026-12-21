@@ -111,7 +111,6 @@ pub fn install_language(raw_lang: &str) -> Result<PathBuf> {
     let tmp = dir.join(format!("{lang}.traineddata.part"));
     let url = format!("{TESSDATA_BEST_BASE_URL}/{lang}.traineddata");
 
-    println!("Downloading high-accuracy OCR language '{lang}'...");
     let output = Command::new("curl")
         .args([
             "--fail",
