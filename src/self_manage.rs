@@ -207,7 +207,7 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
             }
         }
         ui::print_kv_box("Uninstall sanely", &rows);
-        if !ui::confirm("Continue with uninstall?", false)? {
+        if !ui::confirm_typed("Uninstall sanely?", "yes")? {
             ui::print_note("Uninstall cancelled.");
             return Ok(());
         }
@@ -218,7 +218,7 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
                 .map(|d| ("Folder", d.display().to_string()))
                 .collect();
             ui::print_kv_box("Settings and OCR data", &dir_rows);
-            remove_data = ui::confirm("Also remove these folders?", false)?;
+            remove_data = ui::confirm_typed("Also remove these folders?", "yes")?;
         }
     }
 

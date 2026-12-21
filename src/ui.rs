@@ -4,7 +4,7 @@ use comfy_table::presets::UTF8_FULL_CONDENSED;
 use comfy_table::{Cell, Color, ContentArrangement, Table};
 use dialoguer::console::Style as ConsoleStyle;
 use dialoguer::theme::ColorfulTheme;
-use dialoguer::{Confirm, Select};
+use dialoguer::Select;
 use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream, Style};
 use std::io::{self, IsTerminal, Write};
@@ -147,28 +147,19 @@ where
     res
 }
 
-/// Interactive yes/no confirmation prompt with styled active state (falls back cleanly to stdin if not a TTY).
-pub fn confirm(prompt: &str, default: bool) -> Result<bool> {
-    if io::stdin().is_terminal() && io::stderr().is_terminal() {
-        let theme = sanely_prompt_theme();
-        let answer = Confirm::with_theme(&theme)
-            .with_prompt(prompt)
-            .default(default)
-            .interact()?;
-        return Ok(answer);
-    }
+/// Type-to-confirm prompt matching sanely's formatting (no pre-filled default text).
+pub fn confirm_typed(prompt: &str, expected: &str) -> Result<bool> {
+    let q_style = Style::new().cyan().bold();
+    let p_style = Style::new().bold();
+    let icon = "?".if_supports_color(Stream::Stdout, |t| t.style(q_style));
+    let text = prompt.if_supports_color(Stream::Stdout, |t| t.style(p_style));
+    let hint = dim(&format!("(type '{expected}' to continue)"));
 
-    let suffix = if default { "[Y/n]" } else { "[y/N]" };
-    print!("{prompt} {suffix}: ");
+    print!("{icon} {text} {hint}: ");
     io::stdout().flush()?;
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
-    let trimmed = line.trim().to_ascii_lowercase();
-    if trimmed.is_empty() {
-        Ok(default)
-    } else {
-        Ok(trimmed == "y" || trimmed == "yes")
-    }
+    Ok(line.trim().eq_ignore_ascii_case(expected))
 }
 
 /// Interactive arrow-key menu prompt with highlighted active item (falls back to stdin if not a TTY).
