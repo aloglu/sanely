@@ -1,5 +1,5 @@
 use image::imageops::FilterType;
-use image::{DynamicImage, Rgb, RgbImage};
+use image::{DynamicImage, Rgb, RgbImage, Rgba, RgbaImage};
 use std::collections::VecDeque;
 
 const MM_PER_INCH: f64 = 25.4;
@@ -285,6 +285,91 @@ pub fn normalize_landscape(img: DynamicImage) -> DynamicImage {
     }
 }
 
+/// Applies smooth anti-aliased rounded corners of `radius_mm` (computed from DPI).
+/// When `transparent_bg` is true (for PNG), the outer corner triangles become transparent.
+/// When `transparent_bg` is false (for PDF/JPEG), they blend smoothly into pure white.
+pub fn apply_rounded_corners(
+    img: &DynamicImage,
+    radius_mm: f64,
+    dpi: u32,
+    transparent_bg: bool,
+) -> DynamicImage {
+    if !radius_mm.is_finite() || radius_mm <= 0.0 {
+        return img.clone();
+    }
+
+    let rgb = img.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    if w < 8 || h < 8 {
+        return img.clone();
+    }
+
+    let px_per_mm = dpi.max(50) as f64 / MM_PER_INCH;
+    let r = (radius_mm * px_per_mm).min((w.min(h) as f64) * 0.45);
+    if r < 1.0 {
+        return img.clone();
+    }
+
+    let wf = w as f64;
+    let hf = h as f64;
+
+    // Helper: coverage in [0.0, 1.0] where 1.0 is inside the rounded card and 0.0 is outside.
+    let corner_coverage = |x: u32, y: u32| -> f64 {
+        let px = x as f64 + 0.5;
+        let py = y as f64 + 0.5;
+
+        let cx = if px < r {
+            r
+        } else if px > wf - r {
+            wf - r
+        } else {
+            return 1.0;
+        };
+
+        let cy = if py < r {
+            r
+        } else if py > hf - r {
+            hf - r
+        } else {
+            return 1.0;
+        };
+
+        let dist = (px - cx).hypot(py - cy);
+        // 1-pixel smooth anti-aliasing transition across the radius boundary.
+        (r + 0.5 - dist).clamp(0.0, 1.0)
+    };
+
+    if transparent_bg {
+        let mut out = RgbaImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let p = rgb.get_pixel(x, y);
+                let cov = corner_coverage(x, y);
+                let alpha = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                out.put_pixel(x, y, Rgba([p[0], p[1], p[2], alpha]));
+            }
+        }
+        DynamicImage::ImageRgba8(out)
+    } else {
+        let mut out = rgb.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let cov = corner_coverage(x, y);
+                if cov < 1.0 {
+                    let p = out.get_pixel(x, y);
+                    let blended = Rgb([
+                        (p[0] as f64 * cov + 255.0 * (1.0 - cov)).round() as u8,
+                        (p[1] as f64 * cov + 255.0 * (1.0 - cov)).round() as u8,
+                        (p[2] as f64 * cov + 255.0 * (1.0 - cov)).round() as u8,
+                    ]);
+                    out.put_pixel(x, y, blended);
+                }
+            }
+        }
+        DynamicImage::ImageRgb8(out)
+    }
+}
+
 /// Composes front and back ID card scans neatly stacked on one clean white page.
 /// Outer margin is configurable in mm (0 mm for tight edges); a small 4 mm divider separates front and back.
 pub fn compose_id_front_and_back(
@@ -292,9 +377,12 @@ pub fn compose_id_front_and_back(
     back: &DynamicImage,
     dpi: u32,
     outer_margin_mm: f64,
+    corner_radius_mm: f64,
 ) -> DynamicImage {
-    let f = normalize_landscape(front.clone()).to_rgb8();
-    let b = normalize_landscape(back.clone()).to_rgb8();
+    let f_norm = normalize_landscape(front.clone());
+    let b_norm = normalize_landscape(back.clone());
+    let f = apply_rounded_corners(&f_norm, corner_radius_mm, dpi, false).to_rgb8();
+    let b = apply_rounded_corners(&b_norm, corner_radius_mm, dpi, false).to_rgb8();
 
     let card_w = f.width().max(b.width());
     let px_per_mm = dpi.max(50) as f64 / MM_PER_INCH;
@@ -713,8 +801,20 @@ mod tests {
     fn composes_front_and_back_id_on_single_page() {
         let front = DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 190, Rgb([30, 80, 160])));
         let back = DynamicImage::ImageRgb8(RgbImage::from_pixel(190, 300, Rgb([160, 80, 30])));
-        let page = compose_id_front_and_back(&front, &back, 150, 0.0);
+        let page = compose_id_front_and_back(&front, &back, 150, 0.0, 3.18);
         assert_eq!(page.width(), 300);
         assert!(page.height() > 380);
+        // Very top-left corner pixel should be pure white due to rounded corner mask.
+        let rgb = page.to_rgb8();
+        assert_eq!(*rgb.get_pixel(0, 0), Rgb([255, 255, 255]));
+    }
+
+    #[test]
+    fn rounds_corners_with_transparency_for_png() {
+        let card = DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 190, Rgb([30, 80, 160])));
+        let rounded = apply_rounded_corners(&card, 3.18, 150, true);
+        let rgba = rounded.to_rgba8();
+        assert_eq!(rgba.get_pixel(0, 0)[3], 0);
+        assert_eq!(rgba.get_pixel(150, 95)[3], 255);
     }
 }

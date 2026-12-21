@@ -1,5 +1,6 @@
 mod cli;
 mod config;
+mod ocr;
 mod output;
 mod presets;
 mod sane;
@@ -15,12 +16,14 @@ use std::path::{Path, PathBuf};
 use crate::cli::{Cli, Command, ConfigAction, ScanArgs};
 use crate::config::{AlignmentCorner, AppConfig, config_file_path};
 use crate::output::{ScannedPage, resolve_output_path, save_pages};
-use crate::presets::{MM_PER_CM, WorkflowKind, parse_dimensions_cm};
+use crate::presets::{MM_PER_CM, OutputFormat, WorkflowKind, parse_dimensions_cm, standard_sizes_mm};
 use crate::sane::{
     PrivateWorkspace, ScanRectMm, ScanRequest, compute_scan_rect, list_devices, query_capabilities,
     resolve_sane_mode, scan_page, validate_dpi,
 };
-use crate::vision::{DetectionOutcome, compose_id_front_and_back, detect_and_crop};
+use crate::vision::{
+    DetectionOutcome, apply_rounded_corners, compose_id_front_and_back, detect_and_crop,
+};
 
 /// Default safety margin (mm) used when scanning a specific corner with auto-crop enabled.
 const CORNER_AUTO_CROP_MARGIN_MM: f64 = 8.0;
@@ -205,6 +208,18 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let dpi = args.dpi.unwrap_or(preset.dpi);
     let color_mode = args.resolved_color_mode().unwrap_or(preset.color_mode);
     let format = args.format.map(Into::into).unwrap_or(preset.format);
+    if args.ocr && format != OutputFormat::Pdf {
+        bail!("--ocr only works with PDF output (pass --format pdf or remove --ocr).");
+    }
+    let ocr_lang = args.ocr_lang.as_deref().unwrap_or(&cfg.ocr_lang);
+    let corner_radius_mm = args.round_corners.unwrap_or_else(|| {
+        if preset.workflow == WorkflowKind::IdCard {
+            standard_sizes_mm::ID1_CORNER_RADIUS
+        } else {
+            0.0
+        }
+    });
+    let transparent_corners = format == OutputFormat::Png;
     let device = args.device.clone().or_else(|| cfg.default_device.clone());
     let save_dir = args
         .save
@@ -250,6 +265,12 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
             rect.left, rect.top, rect.width, rect.height, area_label
         );
         println!("  Auto-crop: {}", if auto_crop { "on" } else { "off" });
+        if corner_radius_mm > 0.0 {
+            println!("  Corners:   rounded ({:.2} mm)", corner_radius_mm);
+        }
+        if args.ocr {
+            println!("  OCR:       on (language: {})", ocr_lang);
+        }
         println!("  Quality:   {} DPI, {} mode", dpi, color_mode.as_str());
         println!("  Format:    {}", format.as_str());
         println!("  Output:    {}", out_path.display());
@@ -289,6 +310,8 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
             args.single_sided,
             args.separate_pages,
             args.margin,
+            corner_radius_mm,
+            transparent_corners,
             &mut raw_paths,
             &mut pages,
         )?;
@@ -298,7 +321,15 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         loop {
             println!("Scanning page {page_num}...");
             let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
-            process_captured_image(img, dpi, auto_crop, allow_multiple, &mut pages);
+            process_captured_image(
+                img,
+                dpi,
+                auto_crop,
+                allow_multiple,
+                corner_radius_mm,
+                transparent_corners,
+                &mut pages,
+            );
 
             if !prompt_continue(
                 "Press Enter to scan the next page, or type 'q' then Enter to finish: ",
@@ -321,12 +352,26 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
             }
             println!("Scanning page {page_num} of {total}...");
             let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
-            process_captured_image(img, dpi, auto_crop, allow_multiple, &mut pages);
+            process_captured_image(
+                img,
+                dpi,
+                auto_crop,
+                allow_multiple,
+                corner_radius_mm,
+                transparent_corners,
+                &mut pages,
+            );
         }
     }
 
     let dest = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
-    let written = save_pages(&pages, format, &dest)?;
+    let written = if args.ocr {
+        println!("Running OCR ({ocr_lang}) to build searchable PDF...");
+        ocr::save_searchable_pdf(&pages, ocr_lang, &dest)?;
+        vec![dest.clone()]
+    } else {
+        save_pages(&pages, format, &dest)?
+    };
 
     if args.keep_raw {
         copy_raw_files(&raw_paths, &dest)?;
@@ -356,10 +401,16 @@ fn process_captured_image(
     dpi: u32,
     auto_crop: bool,
     allow_multiple: bool,
+    corner_radius_mm: f64,
+    transparent_corners: bool,
     pages: &mut Vec<ScannedPage>,
 ) {
     if !auto_crop {
-        pages.push(ScannedPage { image: img, dpi });
+        let final_img = apply_rounded_corners(&img, corner_radius_mm, dpi, transparent_corners);
+        pages.push(ScannedPage {
+            image: final_img,
+            dpi,
+        });
         return;
     }
 
@@ -369,7 +420,12 @@ fn process_captured_image(
                 println!("Detected {} items on the scanner glass.", items.len());
             }
             for item in items {
-                pages.push(ScannedPage { image: item, dpi });
+                let final_img =
+                    apply_rounded_corners(&item, corner_radius_mm, dpi, transparent_corners);
+                pages.push(ScannedPage {
+                    image: final_img,
+                    dpi,
+                });
             }
         }
         DetectionOutcome::FallbackOriginal => {
@@ -399,6 +455,8 @@ fn run_id_workflow(
     single_sided: bool,
     separate_pages: bool,
     outer_margin_mm: f64,
+    corner_radius_mm: f64,
+    transparent_corners: bool,
     raw_paths: &mut Vec<PathBuf>,
     pages: &mut Vec<ScannedPage>,
 ) -> Result<()> {
@@ -407,16 +465,20 @@ fn run_id_workflow(
     let front = crop_single_side(raw_front, req.dpi, auto_crop);
 
     if single_sided {
+        let final_front =
+            apply_rounded_corners(&front, corner_radius_mm, req.dpi, transparent_corners);
         pages.push(ScannedPage {
-            image: front,
+            image: final_front,
             dpi: req.dpi,
         });
         return Ok(());
     }
 
     if !prompt_flip_id()? {
+        let final_front =
+            apply_rounded_corners(&front, corner_radius_mm, req.dpi, transparent_corners);
         pages.push(ScannedPage {
-            image: front,
+            image: final_front,
             dpi: req.dpi,
         });
         return Ok(());
@@ -428,15 +490,16 @@ fn run_id_workflow(
 
     if separate_pages {
         pages.push(ScannedPage {
-            image: front,
+            image: apply_rounded_corners(&front, corner_radius_mm, req.dpi, transparent_corners),
             dpi: req.dpi,
         });
         pages.push(ScannedPage {
-            image: back,
+            image: apply_rounded_corners(&back, corner_radius_mm, req.dpi, transparent_corners),
             dpi: req.dpi,
         });
     } else {
-        let combined = compose_id_front_and_back(&front, &back, req.dpi, outer_margin_mm);
+        let combined =
+            compose_id_front_and_back(&front, &back, req.dpi, outer_margin_mm, corner_radius_mm);
         pages.push(ScannedPage {
             image: combined,
             dpi: req.dpi,

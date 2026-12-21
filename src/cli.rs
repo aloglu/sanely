@@ -150,6 +150,18 @@ pub struct ScanArgs {
     #[arg(long, default_value_t = 0.0)]
     pub margin: f64,
 
+    /// Round corners in mm (default: 3.18 mm for ID cards, 0 for other presets; pass 0 to disable)
+    #[arg(long, value_name = "MM")]
+    pub round_corners: Option<f64>,
+
+    /// Add an invisible searchable text layer to PDF output using Tesseract
+    #[arg(long)]
+    pub ocr: bool,
+
+    /// Language(s) for --ocr (for example: eng or eng+tur)
+    #[arg(long, value_name = "LANG")]
+    pub ocr_lang: Option<String>,
+
     /// Override output file format (pdf, png, or jpeg)
     #[arg(long, value_enum)]
     pub format: Option<CliFormat>,

@@ -16,6 +16,7 @@ pub mod standard_sizes_mm {
     /// ISO/IEC 7810 ID-1 (standard national ID / credit card).
     pub const ID1_WIDTH: f64 = 85.6;
     pub const ID1_HEIGHT: f64 = 54.0;
+    pub const ID1_CORNER_RADIUS: f64 = 3.18;
 
     /// ICAO 9303 TD3 passport open spread (two facing pages).
     pub const PASSPORT_WIDTH: f64 = 125.0;

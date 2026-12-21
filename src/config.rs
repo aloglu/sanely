@@ -48,8 +48,14 @@ pub struct AppConfig {
     pub output_dir: Option<PathBuf>,
     #[serde(default)]
     pub safety_margin_mm: f64,
+    #[serde(default = "default_ocr_lang")]
+    pub ocr_lang: String,
     #[serde(default)]
     pub presets: BTreeMap<String, CustomPresetConfig>,
+}
+
+fn default_ocr_lang() -> String {
+    "eng".to_string()
 }
 
 impl Default for AppConfig {
@@ -59,6 +65,7 @@ impl Default for AppConfig {
             alignment_corner: AlignmentCorner::TopLeft,
             output_dir: default_documents_dir(),
             safety_margin_mm: 0.0,
+            ocr_lang: default_ocr_lang(),
             presets: BTreeMap::new(),
         }
     }
@@ -123,6 +130,9 @@ output_dir = "{default_dir}"
 
 # Extra scan margin in millimeters around presets (useful with auto-crop).
 safety_margin_mm = 0.0
+
+# Default language for optional searchable PDF text (--ocr), for example "eng" or "eng+tur".
+ocr_lang = "eng"
 
 # Example custom preset (uncomment to use with `sanely receipt`):
 # [presets.receipt]
