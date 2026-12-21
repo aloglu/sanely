@@ -89,6 +89,7 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
         } else {
             ui::print_section(
                 &dev.id,
+                None,
                 &[("model", model), ("status", "Could not read options".into())],
             );
         }
@@ -134,7 +135,7 @@ fn print_device_section(device_id: &str, model: Option<&str>, caps: &sane::Scann
     if !caps.sources.is_empty() {
         rows.push(("sources", caps.sources.join(", ")));
     }
-    ui::print_section(device_id, &rows);
+    ui::print_section(device_id, None, &rows);
 }
 
 fn cmd_preset(cfg: &mut AppConfig, action: PresetAction) -> Result<()> {
@@ -170,24 +171,29 @@ fn cmd_preset_list(cfg: &AppConfig) -> Result<()> {
         ui::print_note("No presets found. Run `sanely preset reset` or `sanely preset create`.");
         return Ok(());
     }
-    let mut table = ui::new_table(&["Preset", "Size (cm)", "DPI", "Mode", "Format", "Crop", "Description"]);
-    for preset in presets.values() {
-        let size = format!(
-            "{:.1} x {:.1}",
-            preset.width_mm / MM_PER_CM,
-            preset.height_mm / MM_PER_CM
-        );
-        table.add_row(vec![
-            ui::command_cell(&preset.name),
-            comfy_table::Cell::new(size),
-            comfy_table::Cell::new(preset.dpi),
-            comfy_table::Cell::new(preset.color_mode.as_str()),
-            comfy_table::Cell::new(preset.format.as_str()),
-            comfy_table::Cell::new(if preset.auto_crop { "auto" } else { "fixed" }),
-            comfy_table::Cell::new(&preset.description),
-        ]);
-    }
-    println!("{table}");
+    let rows: Vec<Vec<String>> = presets
+        .values()
+        .map(|preset| {
+            let size = format!(
+                "{:.1} x {:.1}",
+                preset.width_mm / MM_PER_CM,
+                preset.height_mm / MM_PER_CM
+            );
+            vec![
+                preset.name.clone(),
+                size,
+                preset.dpi.to_string(),
+                preset.color_mode.as_str().to_string(),
+                preset.format.as_str().to_string(),
+                if preset.auto_crop { "auto" } else { "fixed" }.to_string(),
+                preset.description.clone(),
+            ]
+        })
+        .collect();
+    ui::print_table(
+        &["Preset", "Size (cm)", "DPI", "Mode", "Format", "Crop", "Description"],
+        &rows,
+    );
     Ok(())
 }
 
@@ -199,7 +205,6 @@ fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
         .with_context(|| format!("Unknown preset '{raw_name}'."))?;
 
     let mut rows = vec![
-        ("description", p.description.clone()),
         (
             "size",
             format!("{:.1} x {:.1} cm", p.width_mm / MM_PER_CM, p.height_mm / MM_PER_CM),
@@ -207,32 +212,11 @@ fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
         ("dpi", p.dpi.to_string()),
         ("mode", p.color_mode.as_str().to_string()),
         ("format", p.format.as_str().to_string()),
-        ("auto-crop", if p.auto_crop { "on" } else { "off" }.to_string()),
-        (
-            "corners",
-            if p.round_corners_mm > 0.0 {
-                format!("rounded ({:.2} mm)", p.round_corners_mm)
-            } else {
-                "square".to_string()
-            },
-        ),
-        ("margin", format!("{:.1} mm", p.margin_mm)),
-        ("rotate", format!("{}°", p.rotate_deg)),
-        (
-            "ocr",
-            if p.ocr {
-                match &p.ocr_lang {
-                    Some(l) => format!("on ({l})"),
-                    None => format!("on ({})", cfg.ocr_lang),
-                }
-            } else {
-                "off".to_string()
-            },
-        ),
+        ("crop", if p.auto_crop { "auto" } else { "fixed" }.to_string()),
     ];
     if p.workflow == WorkflowKind::IdCard {
         rows.push((
-            "id sides",
+            "sides",
             if p.single_sided {
                 "single-sided"
             } else if p.separate_pages {
@@ -243,7 +227,21 @@ fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
             .to_string(),
         ));
     }
-    ui::print_section(&p.name, &rows);
+    if p.round_corners_mm > 0.0 {
+        rows.push(("corners", format!("rounded ({:.2} mm)", p.round_corners_mm)));
+    }
+    if p.margin_mm > 0.0 {
+        rows.push(("margin", format!("{:.1} mm", p.margin_mm)));
+    }
+    if p.rotate_deg != 0 {
+        rows.push(("rotate", format!("{}° clockwise", p.rotate_deg)));
+    }
+    if p.ocr {
+        let lang = p.ocr_lang.as_deref().unwrap_or(&cfg.ocr_lang);
+        rows.push(("ocr", lang.to_string()));
+    }
+
+    ui::print_section(&p.name, Some(&p.description), &rows);
     Ok(())
 }
 
@@ -389,6 +387,7 @@ fn cmd_config(cfg: &mut AppConfig, action: ConfigAction) -> Result<()> {
             let path = config_file_path()?;
             ui::print_section(
                 "Global Settings",
+                None,
                 &[
                     ("file", path.display().to_string()),
                     ("folder", cfg.resolve_output_dir().display().to_string()),
@@ -396,7 +395,7 @@ fn cmd_config(cfg: &mut AppConfig, action: ConfigAction) -> Result<()> {
                         "scanner",
                         cfg.default_device
                             .as_deref()
-                            .unwrap_or("(auto-detect)")
+                            .unwrap_or("auto-detect")
                             .to_string(),
                     ),
                     ("corner", cfg.alignment_corner.as_str().to_string()),
@@ -478,6 +477,7 @@ fn cmd_ocr(action: OcrAction) -> Result<()> {
             } else {
                 ui::print_section(
                     "OCR Languages",
+                    None,
                     &[("installed", langs.join(", ")), ("folder", dir)],
                 );
             }
@@ -515,7 +515,7 @@ fn resolve_scan_area(
                     width: bw,
                     height: bh,
                 },
-                "full-glass (place anywhere)",
+                "full glass",
             ));
         }
     }
@@ -539,7 +539,7 @@ fn print_quick_guide() {
                 ("sanely a4 --multi", "Scan multiple pages into one PDF"),
                 ("sanely id", "Scan front & back of an ID card"),
                 ("sanely photo", "Scan and split photos at 600 DPI"),
-                ("sanely a4 --lang tur", "Scan a searchable Turkish PDF"),
+                ("sanely a4 --ocr", "Scan a searchable PDF (OCR)"),
             ],
         ),
         (
@@ -549,7 +549,8 @@ fn print_quick_guide() {
                 ("sanely preset list", "List or manage presets"),
                 ("sanely config show", "View or change global defaults"),
                 ("sanely ocr list", "List or install OCR languages"),
-                ("sanely update / uninstall", "Update or remove sanely"),
+                ("sanely update", "Update sanely to the latest release"),
+                ("sanely uninstall", "Remove sanely from this machine"),
             ],
         ),
     ]);
@@ -672,19 +673,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
                 bed_w,
                 bed_h,
             )?;
-            rows.push((
-                "device",
-                device.as_deref().unwrap_or("auto-detect").to_string(),
-            ));
-            rows.push((
-                "scanner",
-                if caps.is_some() {
-                    "connected"
-                } else {
-                    "not connected (using preset size)"
-                }
-                .to_string(),
-            ));
+            let dev_name = device.as_deref().unwrap_or("auto-detect");
+            let status = if caps.is_some() {
+                "connected"
+            } else {
+                "not connected"
+            };
+            rows.push(("scanner", format!("{dev_name} ({status})")));
             rows.push((
                 "area",
                 format!("{:.1} x {:.1} mm ({area_label})", rect.width, rect.height),
@@ -704,7 +699,7 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         rows.push(("format", format.as_str().to_string()));
         rows.push(("output", out_path.display().to_string()));
 
-        ui::print_section("Dry Run", &rows);
+        ui::print_section("Dry Run", None, &rows);
         return Ok(());
     }
 

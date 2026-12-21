@@ -1,6 +1,4 @@
 use anyhow::Result;
-use comfy_table::presets::NOTHING;
-use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table, TableComponent};
 use dialoguer::console::Style as ConsoleStyle;
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::Select;
@@ -8,10 +6,6 @@ use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream, Style};
 use std::io::{self, IsTerminal, Write};
 use std::time::Duration;
-
-fn stdout_wants_color() -> bool {
-    io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
-}
 
 fn sanely_prompt_theme() -> ColorfulTheme {
     ColorfulTheme {
@@ -28,48 +22,65 @@ fn sanely_prompt_theme() -> ColorfulTheme {
     }
 }
 
-/// Creates a compact, borderless table with only a single thin rule under bold headers.
-pub fn new_table(headers: &[&str]) -> Table {
-    let mut table = Table::new();
-    table
-        .load_preset(NOTHING)
-        .set_style(TableComponent::HeaderLines, '─')
-        .set_style(TableComponent::MiddleHeaderIntersections, '─')
-        .set_content_arrangement(ContentArrangement::Dynamic);
+/// Prints a compact, exact-width table with bold headers, one dim horizontal rule,
+/// and cyan styling on the first column (primary identifiers).
+/// Zero ANSI width bugs, zero overshoot, and strict NO_COLOR / pipe compliance.
+pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+    let ncols = headers.len();
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
 
-    let styled = stdout_wants_color();
-    let header_cells: Vec<Cell> = headers
-        .iter()
-        .map(|h| {
-            let cell = Cell::new(*h);
-            if styled {
-                cell.add_attribute(Attribute::Bold)
-            } else {
-                cell
+    for row in rows {
+        for (i, cell) in row.iter().enumerate().take(ncols) {
+            widths[i] = widths[i].max(cell.chars().count());
+        }
+    }
+
+    let gap = 2usize;
+    let total_width: usize = widths.iter().sum::<usize>() + gap * ncols.saturating_sub(1);
+
+    // Header row
+    let mut header_line = String::new();
+    for (i, h) in headers.iter().enumerate() {
+        let padded = format!("{h:<width$}", width = widths[i]);
+        if i > 0 {
+            header_line.push_str("  ");
+        }
+        header_line.push_str(&title(&padded));
+    }
+    println!("{}", header_line.trim_end());
+
+    // Single thin dim rule matching exact table width
+    println!("{}", dim(&"─".repeat(total_width)));
+
+    // Data rows
+    for row in rows {
+        let mut line = String::new();
+        for (i, cell) in row.iter().enumerate().take(ncols) {
+            if i > 0 {
+                line.push_str("  ");
             }
-        })
-        .collect();
-    table.set_header(header_cells);
-    table
-}
-
-/// Creates a cyan cell for primary runnable identifiers (preset names).
-pub fn command_cell(text: &str) -> Cell {
-    let cell = Cell::new(text);
-    if stdout_wants_color() {
-        cell.fg(Color::Cyan)
-    } else {
-        cell
+            let is_last = i + 1 == ncols;
+            let text = if is_last {
+                cell.clone()
+            } else {
+                format!("{cell:<width$}", width = widths[i])
+            };
+            if i == 0 {
+                line.push_str(&command(&text));
+            } else {
+                line.push_str(&text);
+            }
+        }
+        println!("{line}");
     }
 }
 
 /// Prints a clean indented key-value section (bold heading, dimmed aligned lowercase keys).
-pub fn print_section(heading: &str, rows: &[(&str, String)]) {
-    let h_style = Style::new().bold();
-    println!(
-        "{}",
-        heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
-    );
+pub fn print_section(heading: &str, subtitle: Option<&str>, rows: &[(&str, String)]) {
+    match subtitle {
+        Some(sub) => println!("{}  {}", title(heading), dim(sub)),
+        None => println!("{}", title(heading)),
+    }
     let max_key = rows.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
     for (k, v) in rows {
         let padded = format!("{k:<max_key$}");
@@ -79,7 +90,6 @@ pub fn print_section(heading: &str, rows: &[(&str, String)]) {
 
 /// Prints multiple indented command groups sharing one unified column alignment.
 pub fn print_command_groups(groups: &[(&str, &[(&str, &str)])]) {
-    let h_style = Style::new().bold();
     let max_cmd = groups
         .iter()
         .flat_map(|(_, rows)| rows.iter().map(|(c, _)| c.len()))
@@ -90,10 +100,7 @@ pub fn print_command_groups(groups: &[(&str, &[(&str, &str)])]) {
         if idx > 0 {
             println!();
         }
-        println!(
-            "{}",
-            heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
-        );
+        println!("{}", title(heading));
         for (cmd, desc) in *rows {
             let padded = format!("{cmd:<max_cmd$}");
             println!("  {}  {desc}", command(&padded));
@@ -103,11 +110,7 @@ pub fn print_command_groups(groups: &[(&str, &[(&str, &str)])]) {
 
 /// Prints a simple indented list under a bold heading (no repeated key labels).
 pub fn print_list_section(heading: &str, items: &[String]) {
-    let h_style = Style::new().bold();
-    println!(
-        "{}",
-        heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
-    );
+    println!("{}", title(heading));
     for item in items {
         println!("  {item}");
     }
@@ -192,6 +195,7 @@ pub fn confirm_yes_no(prompt: &str) -> Result<bool> {
         let mut line = String::new();
         let bytes = io::stdin().read_line(&mut line)?;
         if bytes == 0 {
+            println!();
             return Ok(false);
         }
         match line.trim().to_ascii_lowercase().as_str() {

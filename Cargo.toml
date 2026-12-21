@@ -10,7 +10,6 @@ description = "Sane command-line scanning for Linux, powered by SANE"
 anyhow = "1"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
-comfy-table = "7"
 dialoguer = { version = "0.11", default-features = false }
 directories = "6"
 flate2 = "1"

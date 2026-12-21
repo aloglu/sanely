@@ -206,9 +206,15 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
                 to_remove.push(dir.display().to_string());
             }
         }
-        ui::print_list_section("Will be removed", &to_remove);
+        let heading = if to_remove.len() == 1 {
+            "Binary to remove"
+        } else {
+            "Files to remove"
+        };
+        ui::print_list_section(heading, &to_remove);
         println!();
-        if !ui::confirm_yes_no("Proceed?")? {
+        if !ui::confirm_yes_no("Confirm uninstall?")? {
+            println!();
             ui::print_note("Uninstall cancelled.");
             return Ok(());
         }
@@ -235,6 +241,7 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
     fs::remove_file(&current_exe)
         .with_context(|| format!("Failed to remove binary {}", current_exe.display()))?;
 
+    println!();
     ui::print_success("sanely has been uninstalled.");
     if !remove_data && !existing_dirs.is_empty() {
         let kept_paths: Vec<String> = existing_dirs
