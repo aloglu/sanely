@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cli::{Cli, Command, ConfigAction, ScanArgs};
+use crate::cli::{Cli, Command, ConfigAction, OcrAction, ScanArgs};
 use crate::config::{AlignmentCorner, AppConfig, config_file_path};
 use crate::output::{ScannedPage, resolve_output_path, save_pages};
 use crate::presets::{MM_PER_CM, OutputFormat, WorkflowKind, parse_dimensions_cm, standard_sizes_mm};
@@ -43,6 +43,7 @@ fn run() -> Result<()> {
         Some(Command::Devices { device }) => cmd_devices(device.as_deref()),
         Some(Command::Presets) => cmd_presets(&cfg),
         Some(Command::Config { action }) => cmd_config(&cfg, action),
+        Some(Command::Ocr { action }) => cmd_ocr(action),
         None => cmd_scan(&cfg, &cli.scan),
     }
 }
@@ -158,6 +159,28 @@ fn cmd_config(cfg: &AppConfig, action: ConfigAction) -> Result<()> {
     Ok(())
 }
 
+fn cmd_ocr(action: OcrAction) -> Result<()> {
+    match action {
+        OcrAction::List => {
+            let langs = ocr::list_languages()?;
+            if langs.is_empty() {
+                println!("No OCR languages installed.");
+                println!("Install one with: sanely ocr install eng");
+            } else {
+                println!("Installed OCR languages: {}", langs.join(", "));
+            }
+            if let Some(dir) = ocr::active_tessdata_dir() {
+                println!("Active OCR data folder: {}", dir.display());
+            }
+        }
+        OcrAction::Install { lang } => {
+            let path = ocr::install_language(&lang)?;
+            println!("Installed OCR language '{lang}' to {}", path.display());
+        }
+    }
+    Ok(())
+}
+
 /// Decides the scan area: full glass for place-anywhere auto-crop, or a corner box when requested.
 fn resolve_scan_area(
     use_full_bed: bool,
@@ -212,13 +235,11 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         bail!("--ocr only works with PDF output (pass --format pdf or remove --ocr).");
     }
     let ocr_lang = args.ocr_lang.as_deref().unwrap_or(&cfg.ocr_lang);
-    let corner_radius_mm = args.round_corners.unwrap_or_else(|| {
-        if preset.workflow == WorkflowKind::IdCard {
-            standard_sizes_mm::ID1_CORNER_RADIUS
-        } else {
-            0.0
-        }
-    });
+    let corner_radius_mm = match args.round_corners {
+        None => 0.0,
+        Some(None) => standard_sizes_mm::ID1_CORNER_RADIUS,
+        Some(Some(r)) => r,
+    };
     let transparent_corners = format == OutputFormat::Png;
     let device = args.device.clone().or_else(|| cfg.default_device.clone());
     let save_dir = args

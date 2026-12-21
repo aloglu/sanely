@@ -35,6 +35,22 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Manage OCR language packs for searchable PDFs
+    Ocr {
+        #[command(subcommand)]
+        action: OcrAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OcrAction {
+    /// List installed OCR languages
+    List,
+    /// Download a high-accuracy Tesseract language pack (for example: eng, tur, deu, fra)
+    Install {
+        /// Tesseract language code (for example: eng, tur, deu, spa)
+        lang: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -150,9 +166,9 @@ pub struct ScanArgs {
     #[arg(long, default_value_t = 0.0)]
     pub margin: f64,
 
-    /// Round corners in mm (default: 3.18 mm for ID cards, 0 for other presets; pass 0 to disable)
+    /// Mask corners into a rounded curve (default: off; pass --round-corners for 3.18 mm or --round-corners <MM>)
     #[arg(long, value_name = "MM")]
-    pub round_corners: Option<f64>,
+    pub round_corners: Option<Option<f64>>,
 
     /// Add an invisible searchable text layer to PDF output using Tesseract
     #[arg(long)]
