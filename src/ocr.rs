@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use directories::ProjectDirs;
-use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use image::{DynamicImage, ImageFormat};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -252,58 +252,9 @@ fn rotate_upright(img: &DynamicImage, degrees: u16) -> DynamicImage {
     }
 }
 
-/// Gently stretches contrast so faint text on tinted paper/cards is easier for Tesseract to read.
-fn enhance_for_ocr(img: &DynamicImage) -> DynamicImage {
-    let rgb = img.to_rgb8();
-    let (w, h) = rgb.dimensions();
-    let mut hist = [0u64; 256];
-    let total = (w as u64) * (h as u64);
-    if total == 0 {
-        return img.clone();
-    }
-
-    for p in rgb.pixels() {
-        let luma = ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as usize;
-        hist[luma.min(255)] += 1;
-    }
-
-    // Find 2nd and 98th percentile luminance for safe contrast normalization.
-    let low_target = total / 50;
-    let high_target = total - total / 50;
-    let mut acc = 0u64;
-    let mut low = 0u8;
-    let mut high = 255u8;
-    for (v, &count) in hist.iter().enumerate() {
-        acc += count;
-        if acc >= low_target && low == 0 {
-            low = v as u8;
-        }
-        if acc >= high_target {
-            high = v as u8;
-            break;
-        }
-    }
-
-    if high <= low.saturating_add(20) {
-        return img.clone();
-    }
-
-    let span = (high - low) as f32;
-    let mut out = RgbImage::new(w, h);
-    for (x, y, p) in rgb.enumerate_pixels() {
-        let mut c = [0u8; 3];
-        for i in 0..3 {
-            let norm = ((p[i] as f32 - low as f32) / span).clamp(0.0, 1.0);
-            c[i] = (norm * 255.0).round() as u8;
-        }
-        out.put_pixel(x, y, Rgb(c));
-    }
-
-    DynamicImage::ImageRgb8(out)
-}
-
-/// Builds a searchable PDF using Tesseract with optional auto-orientation (`osd`), contrast normalization,
+/// Builds a searchable PDF using Tesseract with optional auto-orientation (`osd`),
 /// LSTM engine (`--oem 1`), and automatic segmentation (`--psm 1`).
+/// Keeps the visible page image untouched so paper backgrounds never get darkened or blotchy.
 pub fn save_searchable_pdf(
     pages: &[ScannedPage],
     lang: &str,
@@ -326,10 +277,9 @@ pub fn save_searchable_pdf(
     let mut list_contents = String::new();
 
     for (idx, page) in pages.iter().enumerate() {
-        let enhanced = enhance_for_ocr(&page.image);
         let final_img = if auto_rotate {
             let probe_path = workspace.path().join(format!("osd-probe-{:02}.png", idx + 1));
-            enhanced
+            page.image
                 .save_with_format(&probe_path, ImageFormat::Png)
                 .with_context(|| {
                     format!("Failed to prepare page {} for orientation check.", idx + 1)
@@ -339,12 +289,12 @@ pub fn save_searchable_pdf(
                 detect_orientation_degrees(&probe_path, page.dpi.max(70), tessdata.as_deref());
             if rot != 0 {
                 println!("Auto-rotated page {} by {rot} degrees for OCR.", idx + 1);
-                rotate_upright(&enhanced, rot)
+                rotate_upright(&page.image, rot)
             } else {
-                enhanced
+                page.image.clone()
             }
         } else {
-            enhanced
+            page.image.clone()
         };
 
         let page_path = workspace.path().join(format!("ocr-page-{:02}.png", idx + 1));
@@ -403,6 +353,7 @@ pub fn save_searchable_pdf(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{Rgb, RgbImage};
 
     #[test]
     fn validates_language_codes_safely() {

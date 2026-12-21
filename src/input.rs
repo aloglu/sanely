@@ -78,7 +78,7 @@ fn render_pdf_pages(pdf_path: &Path, dpi: u32) -> Result<Vec<DynamicImage>> {
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
         .collect();
-    pngs.sort();
+    pngs.sort_by_key(|p| trailing_page_number(p));
 
     let mut pages = Vec::with_capacity(pngs.len());
     for p in pngs {
@@ -88,6 +88,19 @@ fn render_pdf_pages(pdf_path: &Path, dpi: u32) -> Result<Vec<DynamicImage>> {
     }
 
     Ok(pages)
+}
+
+fn trailing_page_number(path: &Path) -> (u64, String) {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let num = stem
+        .rsplit('-')
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(u64::MAX);
+    (num, stem.to_string())
 }
 
 /// Applies grayscale or adaptive Otsu black-and-white conversion to an input image.
