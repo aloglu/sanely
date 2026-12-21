@@ -35,3 +35,7 @@ Run `sanely` with no arguments for a short quick-start card, or `sanely --help` 
 | [Existing Files](docs/existing-files.md) | Cropping, rotating, converting, and OCR on existing PNG, JPEG, and PDF files |
 | [Global Settings](docs/configuration.md) | Changing default folder, scanner, alignment corner, and OCR language |
 | [Security & Privacy](docs/security.md) | Offline-by-default design, private temp files, and checksum verification |
+
+## License
+
+Released under the [MIT License](LICENSE).
