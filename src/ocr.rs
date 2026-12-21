@@ -254,12 +254,13 @@ fn rotate_upright(img: &DynamicImage, degrees: u16) -> DynamicImage {
 /// Builds a searchable PDF using Tesseract with optional auto-orientation (`osd`),
 /// LSTM engine (`--oem 1`), and automatic segmentation (`--psm 1`).
 /// Keeps the visible page image untouched so paper backgrounds never get darkened or blotchy.
+/// Returns a list of `(page_number, degrees)` for any pages that were auto-rotated.
 pub fn save_searchable_pdf(
     pages: &[ScannedPage],
     lang: &str,
     auto_rotate: bool,
     dest: &Path,
-) -> Result<()> {
+) -> Result<Vec<(usize, u16)>> {
     if pages.is_empty() {
         bail!("No scanned pages to save.");
     }
@@ -274,6 +275,7 @@ pub fn save_searchable_pdf(
     }
     let workspace = PrivateWorkspace::new()?;
     let mut list_contents = String::new();
+    let mut rotated_pages: Vec<(usize, u16)> = Vec::new();
 
     for (idx, page) in pages.iter().enumerate() {
         let final_img = if auto_rotate {
@@ -287,7 +289,7 @@ pub fn save_searchable_pdf(
             let rot =
                 detect_orientation_degrees(&probe_path, page.dpi.max(70), tessdata.as_deref());
             if rot != 0 {
-                println!("Auto-rotated page {} by {rot} degrees for OCR.", idx + 1);
+                rotated_pages.push((idx + 1, rot));
                 rotate_upright(&page.image, rot)
             } else {
                 page.image.clone()
@@ -346,7 +348,7 @@ pub fn save_searchable_pdf(
 
     fs::copy(&generated_pdf, dest)
         .with_context(|| format!("Failed to save searchable PDF to {}", dest.display()))?;
-    Ok(())
+    Ok(rotated_pages)
 }
 
 #[cfg(test)]

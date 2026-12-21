@@ -85,7 +85,7 @@ pub fn run_update(check_only: bool) -> Result<()> {
         "New version available: v{latest_clean} (current: v{CURRENT_VERSION})."
     ));
     if check_only {
-        println!("Run `sanely update` to install it.");
+        println!("Run {} to install it.", ui::accent("sanely update"));
         return Ok(());
     }
 
@@ -234,10 +234,11 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
 
     ui::print_success("sanely has been uninstalled.");
     if !remove_data && !existing_dirs.is_empty() {
-        println!("Kept the following folder(s) (you can delete them manually if you like):");
-        for dir in &existing_dirs {
-            println!("  {}", dir.display());
-        }
+        let kept_rows: Vec<(&str, String)> = existing_dirs
+            .iter()
+            .map(|d| ("Folder", d.display().to_string()))
+            .collect();
+        ui::print_kv_box("Kept Folders (delete manually if no longer needed)", &kept_rows);
     }
     Ok(())
 }

@@ -8,16 +8,42 @@ REPO="${SANELY_REPO:-aloglu/sanely}"
 INSTALL_DIR="${SANELY_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
 VERSION="${SANELY_VERSION:-latest}"
 
+# Enable subtle ANSI colors only on interactive terminals when NO_COLOR is unset.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  C_RESET="$(printf '\033[0m')"
+  C_BOLD_CYAN="$(printf '\033[1;36m')"
+  C_CYAN="$(printf '\033[36m')"
+  C_GREEN="$(printf '\033[1;32m')"
+  C_YELLOW="$(printf '\033[1;33m')"
+  C_RED="$(printf '\033[1;31m')"
+  C_DIM="$(printf '\033[2m')"
+else
+  C_RESET=""
+  C_BOLD_CYAN=""
+  C_CYAN=""
+  C_GREEN=""
+  C_YELLOW=""
+  C_RED=""
+  C_DIM=""
+fi
+
+info()    { printf '%s→%s %s\n' "$C_BOLD_CYAN" "$C_RESET" "$1"; }
+success() { printf '%s✓%s %s\n' "$C_GREEN" "$C_RESET" "$1"; }
+warn()    { printf '%s!%s %s\n' "$C_YELLOW" "$C_RESET" "$1"; }
+fail()    { printf '%s✗%s %s\n' "$C_RED" "$C_RESET" "$1" >&2; exit 1; }
+
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
-    printf 'Error: required tool "%s" is not installed.\n' "$1" >&2
-    exit 1
+    fail "Required tool \"$1\" is not installed."
   fi
 }
 
 need_cmd curl
 need_cmd sha256sum
 need_cmd uname
+
+printf '%ssanely%s %s— Fast, secure command-line scanning powered by SANE%s\n\n' \
+  "$C_BOLD_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m)"
@@ -30,19 +56,17 @@ case "$OS/$ARCH" in
     ASSET="sanely-linux-aarch64"
     ;;
   *)
-    printf 'Error: no prebuilt binary for %s/%s.\n' "$OS" "$ARCH" >&2
-    printf 'You can build from source with: cargo install --git https://github.com/%s\n' "$REPO" >&2
-    exit 1
+    fail "No prebuilt binary for $OS/$ARCH. Build from source with: cargo install --git https://github.com/$REPO"
     ;;
 esac
 
 if [ "$VERSION" = "latest" ]; then
+  info "Checking latest release ($REPO)..."
   API_URL="https://api.github.com/repos/$REPO/releases/latest"
   TAG="$(curl -fsSL --proto '=https' -H 'Accept: application/vnd.github+json' "$API_URL" \
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   if [ -z "$TAG" ]; then
-    printf 'Error: could not find a published release for %s.\n' "$REPO" >&2
-    exit 1
+    fail "Could not find a published release for $REPO."
   fi
 else
   TAG="$VERSION"
@@ -53,15 +77,14 @@ TMP_DIR="$(mktemp -d)"
 chmod 700 "$TMP_DIR"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-printf 'Downloading sanely %s (%s)...\n' "$TAG" "$ASSET"
+info "Downloading sanely $TAG ($ASSET)..."
 curl -fsSL --proto '=https' -o "$TMP_DIR/$ASSET" "$BASE_URL/$ASSET"
 curl -fsSL --proto '=https' -o "$TMP_DIR/SHA256SUMS" "$BASE_URL/SHA256SUMS"
 
-printf 'Verifying SHA-256 checksum...\n'
+info "Verifying SHA-256 checksum..."
 EXPECTED_LINE="$(grep -E "[[:space:]]$ASSET\$" "$TMP_DIR/SHA256SUMS" || true)"
 if [ -z "$EXPECTED_LINE" ]; then
-  printf 'Error: checksum for %s not found in SHA256SUMS.\n' "$ASSET" >&2
-  exit 1
+  fail "Checksum for $ASSET not found in SHA256SUMS."
 fi
 printf '%s\n' "$EXPECTED_LINE" > "$TMP_DIR/expected.sha256"
 (cd "$TMP_DIR" && sha256sum --check --status expected.sha256)
@@ -70,20 +93,23 @@ mkdir -p "$INSTALL_DIR"
 chmod 755 "$TMP_DIR/$ASSET"
 mv "$TMP_DIR/$ASSET" "$INSTALL_DIR/sanely"
 
-printf 'Installed sanely %s to %s/sanely\n' "$TAG" "$INSTALL_DIR"
+success "Installed sanely $TAG to $INSTALL_DIR/sanely"
 
 case ":${PATH:-}:" in
   *":$INSTALL_DIR:"*) ;;
   *)
-    printf '\nNote: %s is not in your PATH.\n' "$INSTALL_DIR"
-    printf 'Add this line to your shell profile (~/.bashrc or ~/.zshrc):\n'
-    printf '  export PATH="%s:$PATH"\n' "$INSTALL_DIR"
+    printf '\n'
+    warn "$INSTALL_DIR is not in your PATH."
+    printf '  Add this line to your shell profile (~/.bashrc or ~/.zshrc):\n'
+    printf '  %sexport PATH="%s:$PATH"%s\n' "$C_CYAN" "$INSTALL_DIR" "$C_RESET"
     ;;
 esac
 
 if ! command -v scanimage >/dev/null 2>&1; then
-  printf '\nNote: SANE (`scanimage`) was not found on your system.\n'
-  printf 'Install `sane-utils` (Debian/Ubuntu) or `sane` (Arch/Fedora) to scan from hardware.\n'
+  printf '\n'
+  warn "SANE (scanimage) was not found on your system."
+  printf '  %sInstall sane-utils (Debian/Ubuntu) or sane (Arch/Fedora) to scan from hardware.%s\n' \
+    "$C_DIM" "$C_RESET"
 fi
 
-printf '\nRun `sanely` to get started.\n'
+printf '\nRun %ssanely%s to get started.\n' "$C_CYAN" "$C_RESET"

@@ -71,7 +71,7 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
     let devices = ui::with_spinner("Searching for SANE scanners...", list_devices)?;
     if devices.is_empty() {
         ui::print_note("No SANE scanners found.");
-        println!("Check that your scanner is powered on and connected.");
+        println!("{}", ui::dim("Check that your scanner is powered on and connected."));
         return Ok(());
     }
 
@@ -858,10 +858,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let dest = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
     let written = if enable_ocr {
         let auto_rotate = args.rotate.is_none() && preset.rotate_deg == 0;
-        ui::with_spinner(
+        let rotated = ui::with_spinner(
             &format!("Running OCR ({ocr_lang}) to build searchable PDF..."),
             || ocr::save_searchable_pdf(&pages, ocr_lang, auto_rotate, &dest),
         )?;
+        for (page_num, deg) in rotated {
+            ui::print_note(&format!("Auto-rotated page {page_num} by {deg} degrees for OCR."));
+        }
         vec![dest.clone()]
     } else {
         save_pages(&pages, format, &dest)?
@@ -1026,7 +1029,7 @@ fn copy_raw_files(raw_paths: &[PathBuf], dest: &Path) -> Result<()> {
         let target = parent.join(format!("{stem}-raw-{:02}.png", idx + 1));
         fs::copy(raw, &target)
             .with_context(|| format!("Failed to save raw scan to {}", target.display()))?;
-        println!("Saved raw: {}", target.display());
+        ui::print_success(&format!("Saved raw: {}", target.display()));
     }
     Ok(())
 }

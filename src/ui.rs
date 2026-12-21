@@ -2,11 +2,28 @@ use anyhow::Result;
 use comfy_table::modifiers::UTF8_ROUND_CORNERS;
 use comfy_table::presets::UTF8_FULL_CONDENSED;
 use comfy_table::{Cell, Color, ContentArrangement, Table};
+use dialoguer::console::Style as ConsoleStyle;
+use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use owo_colors::{OwoColorize, Stream, Style};
 use std::io::{self, IsTerminal, Write};
 use std::time::Duration;
+
+fn sanely_prompt_theme() -> ColorfulTheme {
+    ColorfulTheme {
+        prompt_prefix: ConsoleStyle::new().cyan().bold().apply_to("?".to_string()),
+        prompt_style: ConsoleStyle::new().bold(),
+        success_prefix: ConsoleStyle::new().green().bold().apply_to("✓".to_string()),
+        active_item_prefix: ConsoleStyle::new().cyan().bold().apply_to("❯".to_string()),
+        active_item_style: ConsoleStyle::new().cyan().bold(),
+        inactive_item_prefix: ConsoleStyle::new().apply_to(" ".to_string()),
+        inactive_item_style: ConsoleStyle::new().dim(),
+        values_style: ConsoleStyle::new().green(),
+        hint_style: ConsoleStyle::new().dim(),
+        ..ColorfulTheme::default()
+    }
+}
 
 /// Creates a rounded Unicode table styled consistently across all commands.
 pub fn new_table(headers: &[&str]) -> Table {
@@ -102,17 +119,15 @@ where
     pb.enable_steady_tick(Duration::from_millis(80));
 
     let res = task();
-    match &res {
-        Ok(_) => pb.finish_and_clear(),
-        Err(_) => pb.finish_and_clear(),
-    }
+    pb.finish_and_clear();
     res
 }
 
-/// Interactive yes/no confirmation prompt (falls back cleanly to stdin if not a TTY).
+/// Interactive yes/no confirmation prompt with styled active state (falls back cleanly to stdin if not a TTY).
 pub fn confirm(prompt: &str, default: bool) -> Result<bool> {
     if io::stdin().is_terminal() && io::stderr().is_terminal() {
-        let answer = Confirm::new()
+        let theme = sanely_prompt_theme();
+        let answer = Confirm::with_theme(&theme)
             .with_prompt(prompt)
             .default(default)
             .interact()?;
@@ -132,10 +147,11 @@ pub fn confirm(prompt: &str, default: bool) -> Result<bool> {
     }
 }
 
-/// Interactive arrow-key menu prompt (returns selected index; falls back to stdin if not a TTY).
+/// Interactive arrow-key menu prompt with highlighted active item (falls back to stdin if not a TTY).
 pub fn select_option(prompt: &str, items: &[&str], default: usize) -> Result<usize> {
     if io::stdin().is_terminal() && io::stderr().is_terminal() {
-        let idx = Select::new()
+        let theme = sanely_prompt_theme();
+        let idx = Select::with_theme(&theme)
             .with_prompt(prompt)
             .items(items)
             .default(default)

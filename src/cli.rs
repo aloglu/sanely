@@ -1,14 +1,25 @@
+use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::config::AlignmentCorner;
 use crate::presets::{ColorMode, OutputFormat, WorkflowKind};
 
+const CLI_STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
+    .usage(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
+    .literal(AnsiColor::Cyan.on_default())
+    .placeholder(AnsiColor::BrightBlack.on_default())
+    .error(AnsiColor::Red.on_default().effects(Effects::BOLD))
+    .valid(AnsiColor::Green.on_default().effects(Effects::BOLD))
+    .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD));
+
 #[derive(Debug, Parser)]
 #[command(
     name = "sanely",
     version,
     about = "Fast, secure command-line scanning utility powered by SANE",
+    styles = CLI_STYLES,
     after_help = "\
 Examples:
   sanely a4                               Scan an A4 document to PDF
@@ -74,12 +85,20 @@ Examples:
         action: OcrAction,
     },
     /// Update sanely to the latest GitHub release
+    #[command(after_help = "\
+Examples:
+  sanely update
+  sanely update --check")]
     Update {
         /// Check for an update without installing it
         #[arg(long)]
         check: bool,
     },
     /// Remove sanely from this machine
+    #[command(after_help = "\
+Examples:
+  sanely uninstall
+  sanely uninstall --purge")]
     Uninstall {
         /// Also remove your settings and downloaded OCR languages
         #[arg(long)]
