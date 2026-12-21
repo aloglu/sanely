@@ -156,25 +156,6 @@ pub fn command(text: &str) -> String {
     )
 }
 
-struct CursorGuard;
-
-impl CursorGuard {
-    fn hide() -> Self {
-        let mut stderr = io::stderr();
-        let _ = write!(stderr, "\x1b[?25l");
-        let _ = stderr.flush();
-        Self
-    }
-}
-
-impl Drop for CursorGuard {
-    fn drop(&mut self) {
-        let mut stderr = io::stderr();
-        let _ = write!(stderr, "\x1b[?25h");
-        let _ = stderr.flush();
-    }
-}
-
 /// Runs a blocking step with a braille spinner on interactive terminals.
 pub fn with_spinner<T, F>(message: &str, task: F) -> Result<T>
 where
@@ -185,7 +166,6 @@ where
         return task();
     }
 
-    let _cursor = CursorGuard::hide();
     let pb = ProgressBar::new_spinner();
     pb.set_style(
         ProgressStyle::with_template("{spinner:.cyan} {msg}")
