@@ -176,10 +176,10 @@ pub fn parse_capabilities(output: &str) -> ScannerCapabilities {
             if let Some((_, max)) = parse_mm_range(rest) {
                 caps.bed_width_mm = Some(max);
             }
-        } else if let Some(rest) = line.strip_prefix("-y ") {
-            if let Some((_, max)) = parse_mm_range(rest) {
-                caps.bed_height_mm = Some(max);
-            }
+        } else if let Some(rest) = line.strip_prefix("-y ")
+            && let Some((_, max)) = parse_mm_range(rest)
+        {
+            caps.bed_height_mm = Some(max);
         }
     }
 
@@ -225,10 +225,10 @@ fn parse_resolution_spec(rest: &str) -> ResolutionSpec {
     let token = cleaned.split_whitespace().next().unwrap_or("");
     let without_unit = token.trim_end_matches("dpi");
 
-    if let Some((min_s, max_s)) = without_unit.split_once("..") {
-        if let (Ok(min), Ok(max)) = (min_s.parse::<u32>(), max_s.parse::<u32>()) {
-            return ResolutionSpec::Range { min, max, step };
-        }
+    if let Some((min_s, max_s)) = without_unit.split_once("..")
+        && let (Ok(min), Ok(max)) = (min_s.parse::<u32>(), max_s.parse::<u32>())
+    {
+        return ResolutionSpec::Range { min, max, step };
     }
 
     if without_unit.contains('|') {
@@ -307,14 +307,15 @@ pub fn validate_dpi(requested: u32, spec: &ResolutionSpec) -> Result<()> {
                     requested
                 );
             }
-            if let Some(s) = step {
-                if *s > 0 && (requested - min) % s != 0 {
-                    bail!(
-                        "Scanner supports DPI in steps of {} starting from {}.",
-                        s,
-                        min
-                    );
-                }
+            if let Some(s) = step
+                && *s > 0
+                && !(requested - min).is_multiple_of(*s)
+            {
+                bail!(
+                    "Scanner supports DPI in steps of {} starting from {}.",
+                    s,
+                    min
+                );
             }
         }
         ResolutionSpec::Unknown => {}

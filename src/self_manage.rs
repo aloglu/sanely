@@ -15,12 +15,30 @@ use crate::ui;
 pub const DEFAULT_REPO_SLUG: &str = "aloglu/sanely";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn repo_slug() -> String {
-    env::var("SANELY_REPO")
+fn repo_slug() -> Result<String> {
+    let raw = env::var("SANELY_REPO")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_REPO_SLUG.to_string())
+        .unwrap_or_else(|| DEFAULT_REPO_SLUG.to_string());
+    validate_repo_slug(&raw)
+}
+
+pub fn validate_repo_slug(slug: &str) -> Result<String> {
+    let trimmed = slug.trim();
+    let Some((owner, repo)) = trimmed.split_once('/') else {
+        bail!("Invalid SANELY_REPO '{slug}'. Use 'owner/repo' format.");
+    };
+    let valid_part = |p: &str| {
+        !p.is_empty()
+            && !p.contains("..")
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    };
+    if !valid_part(owner) || !valid_part(repo) || repo.contains('/') {
+        bail!("Invalid SANELY_REPO '{slug}'. Use 'owner/repo' format.");
+    }
+    Ok(trimmed.to_string())
 }
 
 fn release_asset_name() -> Result<&'static str> {
@@ -35,7 +53,7 @@ fn release_asset_name() -> Result<&'static str> {
 
 /// Checks GitHub Releases for a newer version, verifies SHA-256, and replaces the binary atomically.
 pub fn run_update(check_only: bool) -> Result<()> {
-    let repo = repo_slug();
+    let repo = repo_slug()?;
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
 
     let resp = ui::with_spinner(&format!("Checking for updates ({repo})..."), || {
@@ -288,6 +306,14 @@ mod tests {
     fn extracts_tag_name_from_github_json() {
         let sample = r#"{"url":"https://api.github.com/...","tag_name": "v0.2.1","draft":false}"#;
         assert_eq!(extract_tag_name(sample), Some("v0.2.1".to_string()));
+    }
+
+    #[test]
+    fn validates_repo_slug_format() {
+        assert_eq!(validate_repo_slug("aloglu/sanely").unwrap(), "aloglu/sanely");
+        assert!(validate_repo_slug("not-a-repo").is_err());
+        assert!(validate_repo_slug("a/b/c").is_err());
+        assert!(validate_repo_slug("../evil/repo").is_err());
     }
 
     #[test]

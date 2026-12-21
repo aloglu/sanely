@@ -664,7 +664,6 @@ dependencies = [
  "clap",
  "dialoguer",
  "directories",
- "flate2",
  "image",
  "indicatif",
  "owo-colors",

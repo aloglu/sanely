@@ -18,25 +18,30 @@ pub struct ScannedPage {
 }
 
 /// Resolves the final output path without silently overwriting existing files when using a directory.
+/// When `create_dirs` is false (for `--dry-run`), no directories are created on disk.
 pub fn resolve_output_path(
     explicit_output: Option<&Path>,
     save_dir: &Path,
     preset_name: &str,
     format: OutputFormat,
+    create_dirs: bool,
 ) -> Result<PathBuf> {
     if let Some(out) = explicit_output {
-        if let Some(parent) = out.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).with_context(|| {
-                    format!("Failed to create output folder {}", parent.display())
-                })?;
-            }
+        if create_dirs
+            && let Some(parent) = out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create output folder {}", parent.display())
+            })?;
         }
         return Ok(out.to_path_buf());
     }
 
-    fs::create_dir_all(save_dir)
-        .with_context(|| format!("Failed to create save folder {}", save_dir.display()))?;
+    if create_dirs {
+        fs::create_dir_all(save_dir)
+            .with_context(|| format!("Failed to create save folder {}", save_dir.display()))?;
+    }
 
     let safe_preset: String = preset_name
         .chars()
@@ -241,6 +246,15 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-"));
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("/Count 2"));
+    }
+
+    #[test]
+    fn dry_run_resolve_output_path_does_not_create_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("should-not-exist");
+        let path = resolve_output_path(None, &nested, "a4", OutputFormat::Pdf, false).unwrap();
+        assert!(path.starts_with(&nested));
+        assert!(!nested.exists());
     }
 
     #[test]

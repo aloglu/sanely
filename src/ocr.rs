@@ -52,10 +52,11 @@ pub fn validate_lang_code(lang: &str) -> Result<String> {
 
 /// Returns the active tessdata directory (using the user directory if any local packs exist).
 pub fn active_tessdata_dir() -> Option<PathBuf> {
-    if let Ok(local) = local_tessdata_dir() {
-        if local.is_dir() && has_any_traineddata(&local) {
-            return Some(local);
-        }
+    if let Ok(local) = local_tessdata_dir()
+        && local.is_dir()
+        && has_any_traineddata(&local)
+    {
+        return Some(local);
     }
     find_system_tessdata_dir()
 }
@@ -82,12 +83,11 @@ pub fn list_languages() -> Result<Vec<String>> {
         if let Ok(entries) = fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("traineddata") {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        if stem != "osd" {
-                            langs.insert(stem.to_string());
-                        }
-                    }
+                if path.extension().and_then(|s| s.to_str()) == Some("traineddata")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && stem != "osd"
+                {
+                    langs.insert(stem.to_string());
                 }
             }
         }
@@ -228,10 +228,10 @@ pub fn parse_osd_rotation(stdout: &str) -> u16 {
             if let Ok(deg) = rest.trim().parse::<u16>() {
                 rotate = deg;
             }
-        } else if let Some(rest) = trimmed.strip_prefix("Orientation confidence:") {
-            if let Ok(conf) = rest.trim().parse::<f64>() {
-                confidence = conf;
-            }
+        } else if let Some(rest) = trimmed.strip_prefix("Orientation confidence:")
+            && let Ok(conf) = rest.trim().parse::<f64>()
+        {
+            confidence = conf;
         }
     }
 
@@ -268,10 +268,10 @@ pub fn save_searchable_pdf(
     verify_languages_installed(lang)?;
 
     let tessdata = active_tessdata_dir();
-    if let (Some(active), Ok(local)) = (&tessdata, local_tessdata_dir()) {
-        if active == &local {
-            link_system_tessdata_into(active);
-        }
+    if let (Some(active), Ok(local)) = (&tessdata, local_tessdata_dir())
+        && active == &local
+    {
+        link_system_tessdata_into(active);
     }
     let workspace = PrivateWorkspace::new()?;
     let mut list_contents = String::new();

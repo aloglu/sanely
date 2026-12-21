@@ -496,7 +496,7 @@ pub struct ScanArgs {
     pub input: Vec<PathBuf>,
 
     /// Keep raw scanned PNG files alongside the final output
-    #[arg(long)]
+    #[arg(long, conflicts_with = "input")]
     pub keep_raw: bool,
 
     /// Show resolved scan plan without running the scanner

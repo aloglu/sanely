@@ -115,7 +115,7 @@ pub fn detect_and_crop(img: &DynamicImage, dpi: u32, allow_multiple: bool) -> De
     }
 
     // Sort largest first.
-    boxes.sort_by(|a, b| b.0.cmp(&a.0));
+    boxes.sort_by_key(|a| std::cmp::Reverse(a.0));
     if !allow_multiple {
         boxes.truncate(1);
     } else {
@@ -701,6 +701,7 @@ mod tests {
     use super::*;
 
     /// Renders a synthetic rounded-corner ID card rotated by `angle_deg` on a white scanner bed.
+    #[allow(clippy::too_many_arguments)]
     fn synthetic_bed_with_rounded_card(
         bed_w: u32,
         bed_h: u32,

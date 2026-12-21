@@ -122,6 +122,22 @@ pub fn default_documents_dir() -> Option<PathBuf> {
     UserDirs::new().and_then(|u| u.document_dir().map(Path::to_path_buf))
 }
 
+/// Expands a leading `~` or `~/...` path to the current user's home directory.
+pub fn expand_tilde(path: &Path) -> PathBuf {
+    if let Some(raw) = path.to_str() {
+        if raw == "~" {
+            if let Some(home) = UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
+                return home;
+            }
+        } else if let Some(rest) = raw.strip_prefix("~/")
+            && let Some(home) = UserDirs::new().map(|u| u.home_dir().to_path_buf())
+        {
+            return home.join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 pub fn config_file_path() -> Result<PathBuf> {
     let proj = ProjectDirs::from("", "", "sanely")
         .context("Could not determine the user configuration directory.")?;
@@ -246,10 +262,12 @@ impl AppConfig {
     }
 
     pub fn resolve_output_dir(&self) -> PathBuf {
-        self.output_dir
+        let raw = self
+            .output_dir
             .clone()
             .or_else(default_documents_dir)
-            .unwrap_or_else(|| PathBuf::from("."))
+            .unwrap_or_else(|| PathBuf::from("."));
+        expand_tilde(&raw)
     }
 
     pub fn delete_preset(&mut self, name: &str) -> Result<()> {
@@ -308,6 +326,13 @@ mod tests {
 
         cfg.reset_presets(Some("letter")).unwrap();
         assert!(cfg.all_presets().unwrap().contains_key("letter"));
+    }
+
+    #[test]
+    fn expands_tilde_paths_to_home_directory() {
+        let expanded = expand_tilde(Path::new("~/Scans"));
+        assert!(!expanded.to_string_lossy().starts_with('~'));
+        assert!(expanded.ends_with("Scans"));
     }
 
     #[test]

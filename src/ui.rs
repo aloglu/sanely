@@ -230,10 +230,11 @@ pub fn select_option(prompt: &str, items: &[&str], default: usize) -> Result<usi
     if trimmed.is_empty() {
         return Ok(default);
     }
-    if let Ok(num) = trimmed.parse::<usize>() {
-        if num >= 1 && num <= items.len() {
-            return Ok(num - 1);
-        }
+    if let Ok(num) = trimmed.parse::<usize>()
+        && num >= 1
+        && num <= items.len()
+    {
+        return Ok(num - 1);
     }
     Ok(default)
 }

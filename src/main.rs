@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use crate::cli::{Cli, Command, ConfigAction, OcrAction, PresetAction, PresetModifyArgs, ScanArgs};
 use crate::config::{
     AlignmentCorner, AppConfig, CustomPresetConfig, config_file_path, default_documents_dir,
-    validate_preset_name,
+    expand_tilde, validate_preset_name,
 };
 use crate::output::{ScannedPage, resolve_output_path, save_pages};
 use crate::presets::{
@@ -406,9 +406,10 @@ fn cmd_config(cfg: &mut AppConfig, action: ConfigAction) -> Result<()> {
         ConfigAction::Set { key, value } => {
             match key.trim().to_ascii_lowercase().as_str() {
                 "folder" | "output-dir" | "save" => {
-                    cfg.output_dir = Some(PathBuf::from(&value));
+                    let expanded = expand_tilde(Path::new(&value));
+                    cfg.output_dir = Some(expanded.clone());
                     cfg.save()?;
-                    ui::print_success(&format!("Saved default folder: {value}"));
+                    ui::print_success(&format!("Saved default folder: {}", expanded.display()));
                 }
                 "scanner" | "device" => {
                     cfg.default_device = Some(value.clone());
@@ -506,18 +507,18 @@ fn resolve_scan_area(
     bed_w: Option<f64>,
     bed_h: Option<f64>,
 ) -> Result<(ScanRectMm, &'static str)> {
-    if use_full_bed {
-        if let (Some(bw), Some(bh)) = (bed_w, bed_h) {
-            return Ok((
-                ScanRectMm {
-                    left: 0.0,
-                    top: 0.0,
-                    width: bw,
-                    height: bh,
-                },
-                "full glass",
-            ));
-        }
+    if use_full_bed
+        && let (Some(bw), Some(bh)) = (bed_w, bed_h)
+    {
+        return Ok((
+            ScanRectMm {
+                left: 0.0,
+                top: 0.0,
+                width: bw,
+                height: bh,
+            },
+            "full glass",
+        ));
     }
     let rect = compute_scan_rect(width_mm, height_mm, margin_mm, corner, bed_w, bed_h)?;
     Ok((rect, corner.as_str()))
@@ -581,6 +582,9 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         None => (preset.width_mm, preset.height_mm),
     };
     let dpi = args.dpi.unwrap_or(preset.dpi);
+    if dpi == 0 {
+        bail!("DPI must be greater than zero.");
+    }
     let color_mode = args.resolved_color_mode().unwrap_or(preset.color_mode);
     let format = args.format.map(Into::into).unwrap_or(preset.format);
 
@@ -609,7 +613,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
             Some(Some(r)) => r,
         }
     };
+    if !corner_radius_mm.is_finite() || corner_radius_mm < 0.0 {
+        bail!("--round-corners must be zero or positive.");
+    }
     let page_margin_mm = args.margin.unwrap_or(preset.margin_mm);
+    if !page_margin_mm.is_finite() || page_margin_mm < 0.0 {
+        bail!("--margin must be zero or positive.");
+    }
     let rotate_deg = args.rotate.unwrap_or(preset.rotate_deg);
     let single_sided = if args.single_sided {
         true
@@ -630,8 +640,10 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let device = args.device.clone().or_else(|| cfg.default_device.clone());
     let save_dir = args
         .save
-        .clone()
+        .as_deref()
+        .map(expand_tilde)
         .unwrap_or_else(|| cfg.resolve_output_dir());
+    let explicit_output = args.output.as_deref().map(expand_tilde);
 
     let auto_crop = if args.auto_crop {
         true
@@ -649,7 +661,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     };
 
     if args.dry_run {
-        let out_path = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
+        let out_path = resolve_output_path(
+            explicit_output.as_deref(),
+            &save_dir,
+            &preset.name,
+            format,
+            false,
+        )?;
         let mut rows: Vec<(&str, String)> = vec![("preset", preset.name.clone())];
         if !args.input.is_empty() {
             let names: Vec<String> = args
@@ -775,18 +793,15 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         };
 
         if preset.workflow == WorkflowKind::IdCard && !args.multi && args.pages.is_none() {
-            run_id_workflow(
-                &req,
-                &workspace,
+            let id_opts = IdWorkflowOptions {
                 auto_crop,
                 single_sided,
                 separate_pages,
-                page_margin_mm,
+                outer_margin_mm: page_margin_mm,
                 corner_radius_mm,
                 transparent_corners,
-                &mut raw_paths,
-                &mut pages,
-            )?;
+            };
+            run_id_workflow(&req, &workspace, &id_opts, &mut raw_paths, &mut pages)?;
         } else if args.multi {
             let allow_multiple = preset.workflow == WorkflowKind::Photo;
             let mut page_num = 1usize;
@@ -856,7 +871,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         }
     }
 
-    let dest = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
+    let dest = resolve_output_path(
+        explicit_output.as_deref(),
+        &save_dir,
+        &preset.name,
+        format,
+        true,
+    )?;
     let written = if enable_ocr {
         let auto_rotate = args.rotate.is_none() && preset.rotate_deg == 0;
         let rotated = ui::with_spinner(
@@ -947,15 +968,19 @@ fn crop_single_side(img: DynamicImage, dpi: u32, auto_crop: bool) -> DynamicImag
     }
 }
 
-fn run_id_workflow(
-    req: &ScanRequest,
-    workspace: &PrivateWorkspace,
+struct IdWorkflowOptions {
     auto_crop: bool,
     single_sided: bool,
     separate_pages: bool,
     outer_margin_mm: f64,
     corner_radius_mm: f64,
     transparent_corners: bool,
+}
+
+fn run_id_workflow(
+    req: &ScanRequest,
+    workspace: &PrivateWorkspace,
+    opts: &IdWorkflowOptions,
     raw_paths: &mut Vec<PathBuf>,
     pages: &mut Vec<ScannedPage>,
 ) -> Result<()> {
@@ -966,11 +991,15 @@ fn run_id_workflow(
         1,
         raw_paths,
     )?;
-    let front = crop_single_side(raw_front, req.dpi, auto_crop);
+    let front = crop_single_side(raw_front, req.dpi, opts.auto_crop);
 
-    if single_sided {
-        let final_front =
-            apply_rounded_corners(&front, corner_radius_mm, req.dpi, transparent_corners);
+    if opts.single_sided {
+        let final_front = apply_rounded_corners(
+            &front,
+            opts.corner_radius_mm,
+            req.dpi,
+            opts.transparent_corners,
+        );
         pages.push(ScannedPage {
             image: final_front,
             dpi: req.dpi,
@@ -984,8 +1013,12 @@ fn run_id_workflow(
         0,
     )?;
     if choice != 0 {
-        let final_front =
-            apply_rounded_corners(&front, corner_radius_mm, req.dpi, transparent_corners);
+        let final_front = apply_rounded_corners(
+            &front,
+            opts.corner_radius_mm,
+            req.dpi,
+            opts.transparent_corners,
+        );
         pages.push(ScannedPage {
             image: final_front,
             dpi: req.dpi,
@@ -1000,20 +1033,35 @@ fn run_id_workflow(
         2,
         raw_paths,
     )?;
-    let back = crop_single_side(raw_back, req.dpi, auto_crop);
+    let back = crop_single_side(raw_back, req.dpi, opts.auto_crop);
 
-    if separate_pages {
+    if opts.separate_pages {
         pages.push(ScannedPage {
-            image: apply_rounded_corners(&front, corner_radius_mm, req.dpi, transparent_corners),
+            image: apply_rounded_corners(
+                &front,
+                opts.corner_radius_mm,
+                req.dpi,
+                opts.transparent_corners,
+            ),
             dpi: req.dpi,
         });
         pages.push(ScannedPage {
-            image: apply_rounded_corners(&back, corner_radius_mm, req.dpi, transparent_corners),
+            image: apply_rounded_corners(
+                &back,
+                opts.corner_radius_mm,
+                req.dpi,
+                opts.transparent_corners,
+            ),
             dpi: req.dpi,
         });
     } else {
-        let combined =
-            compose_id_front_and_back(&front, &back, req.dpi, outer_margin_mm, corner_radius_mm);
+        let combined = compose_id_front_and_back(
+            &front,
+            &back,
+            req.dpi,
+            opts.outer_margin_mm,
+            opts.corner_radius_mm,
+        );
         pages.push(ScannedPage {
             image: combined,
             dpi: req.dpi,
