@@ -176,52 +176,70 @@ fn verify_sha256(sums_path: &std::path::Path, asset: &str, workdir: &std::path::
 /// Uninstalls the sanely binary and optionally removes settings and OCR data (`--purge`).
 pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
     let current_exe = env::current_exe().context("Could not locate the running sanely binary.")?;
-    let mut dirs_to_remove: Vec<PathBuf> = Vec::new();
+    let mut existing_dirs: Vec<PathBuf> = Vec::new();
 
-    if purge {
-        if let Some(proj) = ProjectDirs::from("", "", "sanely") {
-            let cfg_dir = proj.config_dir().to_path_buf();
-            if cfg_dir.exists() {
-                dirs_to_remove.push(cfg_dir);
-            }
-            let data_dir = proj.data_dir().to_path_buf();
-            if data_dir.exists() {
-                dirs_to_remove.push(data_dir);
-            }
+    if let Some(proj) = ProjectDirs::from("", "", "sanely") {
+        let cfg_dir = proj.config_dir().to_path_buf();
+        if cfg_dir.exists() {
+            existing_dirs.push(cfg_dir);
+        }
+        let data_dir = proj.data_dir().to_path_buf();
+        if data_dir.exists() {
+            existing_dirs.push(data_dir);
         }
     }
 
-    println!("This will remove:");
-    println!("  Binary: {}", current_exe.display());
-    for dir in &dirs_to_remove {
-        println!("  Folder: {}", dir.display());
-    }
+    let mut remove_data = purge;
 
     if !assume_yes {
-        print!("Continue? [y/N]: ");
-        io::stdout().flush()?;
-        let mut line = String::new();
-        io::stdin().read_line(&mut line)?;
-        let ans = line.trim().to_ascii_lowercase();
-        if ans != "y" && ans != "yes" {
+        println!("This will remove:");
+        println!("  Binary: {}", current_exe.display());
+        if remove_data {
+            for dir in &existing_dirs {
+                println!("  Folder: {}", dir.display());
+            }
+        }
+        if !prompt_yes_no("Continue? [y/N]: ")? {
             println!("Uninstall cancelled.");
             return Ok(());
         }
+
+        if !remove_data && !existing_dirs.is_empty() {
+            println!("\nFound existing settings and/or OCR data:");
+            for dir in &existing_dirs {
+                println!("  Folder: {}", dir.display());
+            }
+            remove_data = prompt_yes_no("Also remove these folders? [y/N]: ")?;
+        }
     }
 
-    for dir in &dirs_to_remove {
-        fs::remove_dir_all(dir)
-            .with_context(|| format!("Failed to remove {}", dir.display()))?;
+    if remove_data {
+        for dir in &existing_dirs {
+            fs::remove_dir_all(dir)
+                .with_context(|| format!("Failed to remove {}", dir.display()))?;
+        }
     }
 
     fs::remove_file(&current_exe)
         .with_context(|| format!("Failed to remove binary {}", current_exe.display()))?;
 
     println!("sanely has been uninstalled.");
-    if !purge {
-        println!("Your settings and OCR languages were kept. Pass --purge to remove them too.");
+    if !remove_data && !existing_dirs.is_empty() {
+        println!("Kept the following folder(s) (you can delete them manually if you like):");
+        for dir in &existing_dirs {
+            println!("  {}", dir.display());
+        }
     }
     Ok(())
+}
+
+fn prompt_yes_no(prompt: &str) -> Result<bool> {
+    print!("{prompt}");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let ans = line.trim().to_ascii_lowercase();
+    Ok(ans == "y" || ans == "yes")
 }
 
 pub fn extract_tag_name(json: &str) -> Option<String> {
