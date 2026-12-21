@@ -75,7 +75,10 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
         return Ok(());
     }
 
-    for dev in &devices {
+    for (idx, dev) in devices.iter().enumerate() {
+        if idx > 0 {
+            println!();
+        }
         let model = format!("{} {} ({})", dev.vendor, dev.model, dev.device_type);
         let caps = ui::with_spinner(&format!("Reading capabilities for {}...", dev.model), || {
             query_capabilities(Some(&dev.id))
@@ -89,7 +92,6 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
                 &[("model", model), ("status", "Could not read options".into())],
             );
         }
-        println!();
     }
 
     Ok(())
@@ -197,27 +199,27 @@ fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
         .with_context(|| format!("Unknown preset '{raw_name}'."))?;
 
     let mut rows = vec![
-        ("Description", p.description.clone()),
+        ("description", p.description.clone()),
         (
-            "Size",
+            "size",
             format!("{:.1} x {:.1} cm", p.width_mm / MM_PER_CM, p.height_mm / MM_PER_CM),
         ),
-        ("DPI", p.dpi.to_string()),
-        ("Color mode", p.color_mode.as_str().to_string()),
-        ("Format", p.format.as_str().to_string()),
-        ("Auto-crop", if p.auto_crop { "on" } else { "off" }.to_string()),
+        ("dpi", p.dpi.to_string()),
+        ("mode", p.color_mode.as_str().to_string()),
+        ("format", p.format.as_str().to_string()),
+        ("auto-crop", if p.auto_crop { "on" } else { "off" }.to_string()),
         (
-            "Rounded corners",
+            "corners",
             if p.round_corners_mm > 0.0 {
-                format!("{:.2} mm", p.round_corners_mm)
+                format!("rounded ({:.2} mm)", p.round_corners_mm)
             } else {
-                "off".to_string()
+                "square".to_string()
             },
         ),
-        ("Page margin", format!("{:.1} mm", p.margin_mm)),
-        ("Rotate", format!("{} degrees", p.rotate_deg)),
+        ("margin", format!("{:.1} mm", p.margin_mm)),
+        ("rotate", format!("{}°", p.rotate_deg)),
         (
-            "OCR",
+            "ocr",
             if p.ocr {
                 match &p.ocr_lang {
                     Some(l) => format!("on ({l})"),
@@ -230,18 +232,18 @@ fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
     ];
     if p.workflow == WorkflowKind::IdCard {
         rows.push((
-            "ID sides",
+            "id sides",
             if p.single_sided {
                 "single-sided"
             } else if p.separate_pages {
                 "front & back (2 pages)"
             } else {
-                "front & back (1 combined page)"
+                "front & back (1 page)"
             }
             .to_string(),
         ));
     }
-    ui::print_section(&format!("Preset: {}", p.name), &rows);
+    ui::print_section(&p.name, &rows);
     Ok(())
 }
 
@@ -529,27 +531,28 @@ fn print_quick_guide() {
     );
     println!();
 
-    ui::print_command_section(
-        "Scanning",
-        &[
-            ("sanely a4", "Scan an A4 document to PDF"),
-            ("sanely a4 --multi", "Scan multiple pages into one PDF"),
-            ("sanely id", "Scan front & back of an ID card"),
-            ("sanely photo", "Scan and split photos at 600 DPI"),
-            ("sanely a4 --lang tur", "Scan a searchable Turkish PDF"),
-        ],
-    );
-    println!();
-    ui::print_command_section(
-        "Management",
-        &[
-            ("sanely devices", "List connected scanners"),
-            ("sanely preset list", "List or manage presets"),
-            ("sanely config show", "View or change global defaults"),
-            ("sanely ocr list", "List or install OCR languages"),
-            ("sanely update / uninstall", "Update or remove sanely"),
-        ],
-    );
+    ui::print_command_groups(&[
+        (
+            "Scanning",
+            &[
+                ("sanely a4", "Scan an A4 document to PDF"),
+                ("sanely a4 --multi", "Scan multiple pages into one PDF"),
+                ("sanely id", "Scan front & back of an ID card"),
+                ("sanely photo", "Scan and split photos at 600 DPI"),
+                ("sanely a4 --lang tur", "Scan a searchable Turkish PDF"),
+            ],
+        ),
+        (
+            "Management",
+            &[
+                ("sanely devices", "List connected scanners"),
+                ("sanely preset list", "List or manage presets"),
+                ("sanely config show", "View or change global defaults"),
+                ("sanely ocr list", "List or install OCR languages"),
+                ("sanely update / uninstall", "Update or remove sanely"),
+            ],
+        ),
+    ]);
     println!();
     println!("{}", ui::dim("Run `sanely --help` for all options."));
 }
@@ -646,14 +649,14 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
 
     if args.dry_run {
         let out_path = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
-        let mut rows: Vec<(&str, String)> = vec![("Preset", preset.name.clone())];
+        let mut rows: Vec<(&str, String)> = vec![("preset", preset.name.clone())];
         if !args.input.is_empty() {
             let names: Vec<String> = args
                 .input
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect();
-            rows.push(("Input", names.join(", ")));
+            rows.push(("input", names.join(", ")));
         } else {
             let caps = query_capabilities(device.as_deref()).ok();
             let (bed_w, bed_h) = caps
@@ -670,41 +673,38 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
                 bed_h,
             )?;
             rows.push((
-                "Device",
-                device.as_deref().unwrap_or("(auto-detect)").to_string(),
+                "device",
+                device.as_deref().unwrap_or("auto-detect").to_string(),
             ));
             rows.push((
-                "Scanner",
+                "scanner",
                 if caps.is_some() {
-                    "connected (limits verified via SANE)"
+                    "connected"
                 } else {
-                    "not connected (using preset geometry)"
+                    "not connected (using preset size)"
                 }
                 .to_string(),
             ));
             rows.push((
-                "Area",
-                format!(
-                    "left={:.1} mm, top={:.1} mm, width={:.1} mm, height={:.1} mm ({})",
-                    rect.left, rect.top, rect.width, rect.height, area_label
-                ),
+                "area",
+                format!("{:.1} x {:.1} mm ({area_label})", rect.width, rect.height),
             ));
         }
-        rows.push(("Auto-crop", if auto_crop { "on" } else { "off" }.to_string()));
+        rows.push(("crop", if auto_crop { "auto" } else { "fixed" }.to_string()));
         if corner_radius_mm > 0.0 {
-            rows.push(("Corners", format!("rounded ({:.2} mm)", corner_radius_mm)));
+            rows.push(("corners", format!("rounded ({:.2} mm)", corner_radius_mm)));
         }
         if rotate_deg != 0 {
-            rows.push(("Rotate", format!("{} degrees clockwise", rotate_deg)));
+            rows.push(("rotate", format!("{rotate_deg}° clockwise")));
         }
         if enable_ocr {
-            rows.push(("OCR", format!("on (language: {})", ocr_lang)));
+            rows.push(("ocr", ocr_lang.to_string()));
         }
-        rows.push(("Quality", format!("{} DPI, {} mode", dpi, color_mode.as_str())));
-        rows.push(("Format", format.as_str().to_string()));
-        rows.push(("Output", out_path.display().to_string()));
+        rows.push(("quality", format!("{} DPI, {}", dpi, color_mode.as_str())));
+        rows.push(("format", format.as_str().to_string()));
+        rows.push(("output", out_path.display().to_string()));
 
-        ui::print_section("Dry Run (no scan executed)", &rows);
+        ui::print_section("Dry Run", &rows);
         return Ok(());
     }
 

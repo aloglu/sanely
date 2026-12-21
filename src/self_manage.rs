@@ -200,26 +200,26 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
     let mut remove_data = purge;
 
     if !assume_yes {
-        let mut rows = vec![("binary", current_exe.display().to_string())];
+        let mut to_remove = vec![current_exe.display().to_string()];
         if remove_data {
             for dir in &existing_dirs {
-                rows.push(("folder", dir.display().to_string()));
+                to_remove.push(dir.display().to_string());
             }
         }
-        ui::print_section("Uninstall sanely", &rows);
+        ui::print_list_section("Will be removed", &to_remove);
         println!();
-        if !ui::confirm_yes_no("Uninstall sanely?")? {
+        if !ui::confirm_yes_no("Proceed?")? {
             ui::print_note("Uninstall cancelled.");
             return Ok(());
         }
 
         if !remove_data && !existing_dirs.is_empty() {
             println!();
-            let dir_rows: Vec<(&str, String)> = existing_dirs
+            let dir_paths: Vec<String> = existing_dirs
                 .iter()
-                .map(|d| ("folder", d.display().to_string()))
+                .map(|d| d.display().to_string())
                 .collect();
-            ui::print_section("Settings and OCR data", &dir_rows);
+            ui::print_list_section("Settings and OCR data", &dir_paths);
             println!();
             remove_data = ui::confirm_yes_no("Also remove these folders?")?;
         }
@@ -237,12 +237,12 @@ pub fn run_uninstall(purge: bool, assume_yes: bool) -> Result<()> {
 
     ui::print_success("sanely has been uninstalled.");
     if !remove_data && !existing_dirs.is_empty() {
-        let kept_rows: Vec<(&str, String)> = existing_dirs
+        let kept_paths: Vec<String> = existing_dirs
             .iter()
-            .map(|d| ("folder", d.display().to_string()))
+            .map(|d| d.display().to_string())
             .collect();
         println!();
-        ui::print_section("Kept folders (delete manually if no longer needed)", &kept_rows);
+        ui::print_list_section("Kept folders", &kept_paths);
     }
     Ok(())
 }

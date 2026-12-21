@@ -1,6 +1,6 @@
 use anyhow::Result;
-use comfy_table::presets::UTF8_HORIZONTAL_ONLY;
-use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table};
+use comfy_table::presets::NOTHING;
+use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table, TableComponent};
 use dialoguer::console::Style as ConsoleStyle;
 use dialoguer::theme::ColorfulTheme;
 use dialoguer::Select;
@@ -28,12 +28,13 @@ fn sanely_prompt_theme() -> ColorfulTheme {
     }
 }
 
-/// Creates a clean, open table with a single horizontal rule under bold headers.
-/// Used only for genuine multi-column lists (such as `sanely preset list`).
+/// Creates a compact, borderless table with only a single thin rule under bold headers.
 pub fn new_table(headers: &[&str]) -> Table {
     let mut table = Table::new();
     table
-        .load_preset(UTF8_HORIZONTAL_ONLY)
+        .load_preset(NOTHING)
+        .set_style(TableComponent::HeaderLines, '─')
+        .set_style(TableComponent::MiddleHeaderIntersections, '─')
         .set_content_arrangement(ContentArrangement::Dynamic);
 
     let styled = stdout_wants_color();
@@ -62,7 +63,7 @@ pub fn command_cell(text: &str) -> Cell {
     }
 }
 
-/// Prints a clean indented key-value section (bold heading, dimmed aligned keys, no heavy box).
+/// Prints a clean indented key-value section (bold heading, dimmed aligned lowercase keys).
 pub fn print_section(heading: &str, rows: &[(&str, String)]) {
     let h_style = Style::new().bold();
     println!(
@@ -76,17 +77,39 @@ pub fn print_section(heading: &str, rows: &[(&str, String)]) {
     }
 }
 
-/// Prints a clean indented command list section (bold heading, cyan aligned commands).
-pub fn print_command_section(heading: &str, rows: &[(&str, &str)]) {
+/// Prints multiple indented command groups sharing one unified column alignment.
+pub fn print_command_groups(groups: &[(&str, &[(&str, &str)])]) {
+    let h_style = Style::new().bold();
+    let max_cmd = groups
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|(c, _)| c.len()))
+        .max()
+        .unwrap_or(0);
+
+    for (idx, (heading, rows)) in groups.iter().enumerate() {
+        if idx > 0 {
+            println!();
+        }
+        println!(
+            "{}",
+            heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
+        );
+        for (cmd, desc) in *rows {
+            let padded = format!("{cmd:<max_cmd$}");
+            println!("  {}  {desc}", command(&padded));
+        }
+    }
+}
+
+/// Prints a simple indented list under a bold heading (no repeated key labels).
+pub fn print_list_section(heading: &str, items: &[String]) {
     let h_style = Style::new().bold();
     println!(
         "{}",
         heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
     );
-    let max_cmd = rows.iter().map(|(c, _)| c.len()).max().unwrap_or(0);
-    for (cmd, desc) in rows {
-        let padded = format!("{cmd:<max_cmd$}");
-        println!("  {}  {desc}", command(&padded));
+    for item in items {
+        println!("  {item}");
     }
 }
 

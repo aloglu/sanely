@@ -199,7 +199,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
         },
         Preset {
             name: "photo".into(),
-            description: "Standard 4x6 photograph".into(),
+            description: "4x6 photograph".into(),
             width_mm: PHOTO_4X6_WIDTH,
             height_mm: PHOTO_4X6_HEIGHT,
             dpi: DEFAULT_PHOTO_DPI,
