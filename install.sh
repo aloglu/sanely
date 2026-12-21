@@ -11,7 +11,7 @@ VERSION="${SANELY_VERSION:-latest}"
 # Enable contextual ANSI colors only on interactive terminals when NO_COLOR is unset.
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_RESET="$(printf '\033[0m')"
-  C_BLUE="$(printf '\033[1;34m')"
+  C_BOLD="$(printf '\033[1m')"
   C_CYAN="$(printf '\033[36m')"
   C_GREEN="$(printf '\033[1;32m')"
   C_YELLOW="$(printf '\033[1;33m')"
@@ -19,7 +19,7 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_DIM="$(printf '\033[2m')"
 else
   C_RESET=""
-  C_BLUE=""
+  C_BOLD=""
   C_CYAN=""
   C_GREEN=""
   C_YELLOW=""
@@ -27,7 +27,7 @@ else
   C_DIM=""
 fi
 
-info()    { printf '%s→%s %s\n' "$C_BLUE" "$C_RESET" "$1"; }
+info()    { printf '%s→%s %s\n' "$C_BOLD" "$C_RESET" "$1"; }
 success() { printf '%s✓%s %s\n' "$C_GREEN" "$C_RESET" "$1"; }
 warn()    { printf '%s!%s %s\n' "$C_YELLOW" "$C_RESET" "$1"; }
 fail()    { printf '%s✗%s %s\n' "$C_RED" "$C_RESET" "$1" >&2; exit 1; }
@@ -42,8 +42,8 @@ need_cmd curl
 need_cmd sha256sum
 need_cmd uname
 
-printf '%ssanely%s %s— Sane command-line scanning for Linux, powered by SANE%s\n\n' \
-  "$C_BLUE" "$C_RESET" "$C_DIM" "$C_RESET"
+printf '%ssanely%s  %sSane command-line scanning for Linux, powered by SANE%s\n\n' \
+  "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m)"

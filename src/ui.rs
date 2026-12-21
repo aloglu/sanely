@@ -1,6 +1,5 @@
 use anyhow::Result;
-use comfy_table::modifiers::UTF8_ROUND_CORNERS;
-use comfy_table::presets::UTF8_FULL_CONDENSED;
+use comfy_table::presets::UTF8_HORIZONTAL_ONLY;
 use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table};
 use dialoguer::console::Style as ConsoleStyle;
 use dialoguer::theme::ColorfulTheme;
@@ -16,11 +15,11 @@ fn stdout_wants_color() -> bool {
 
 fn sanely_prompt_theme() -> ColorfulTheme {
     ColorfulTheme {
-        prompt_prefix: ConsoleStyle::new().blue().bold().apply_to("?".to_string()),
+        prompt_prefix: ConsoleStyle::new().bold().apply_to("?".to_string()),
         prompt_style: ConsoleStyle::new().bold(),
         success_prefix: ConsoleStyle::new().green().bold().apply_to("✓".to_string()),
-        active_item_prefix: ConsoleStyle::new().magenta().bold().apply_to("❯".to_string()),
-        active_item_style: ConsoleStyle::new().magenta().bold(),
+        active_item_prefix: ConsoleStyle::new().cyan().bold().apply_to("❯".to_string()),
+        active_item_style: ConsoleStyle::new().cyan().bold(),
         inactive_item_prefix: ConsoleStyle::new().apply_to(" ".to_string()),
         inactive_item_style: ConsoleStyle::new().dim(),
         values_style: ConsoleStyle::new().green(),
@@ -29,12 +28,12 @@ fn sanely_prompt_theme() -> ColorfulTheme {
     }
 }
 
-/// Creates a rounded Unicode table with blue bold headers.
+/// Creates a clean, open table with a single horizontal rule under bold headers.
+/// Used only for genuine multi-column lists (such as `sanely preset list`).
 pub fn new_table(headers: &[&str]) -> Table {
     let mut table = Table::new();
     table
-        .load_preset(UTF8_FULL_CONDENSED)
-        .apply_modifier(UTF8_ROUND_CORNERS)
+        .load_preset(UTF8_HORIZONTAL_ONLY)
         .set_content_arrangement(ContentArrangement::Dynamic);
 
     let styled = stdout_wants_color();
@@ -43,7 +42,7 @@ pub fn new_table(headers: &[&str]) -> Table {
         .map(|h| {
             let cell = Cell::new(*h);
             if styled {
-                cell.fg(Color::Blue).add_attribute(Attribute::Bold)
+                cell.add_attribute(Attribute::Bold)
             } else {
                 cell
             }
@@ -53,7 +52,7 @@ pub fn new_table(headers: &[&str]) -> Table {
     table
 }
 
-/// Creates a cyan cell for primary runnable identifiers (commands, preset names).
+/// Creates a cyan cell for primary runnable identifiers (preset names).
 pub fn command_cell(text: &str) -> Cell {
     let cell = Cell::new(text);
     if stdout_wants_color() {
@@ -63,28 +62,32 @@ pub fn command_cell(text: &str) -> Cell {
     }
 }
 
-/// Prints a clean key-value summary table (blue bold title, dimmed keys).
-pub fn print_kv_box(title_text: &str, rows: &[(&str, String)]) {
-    let style = Style::new().blue().bold();
+/// Prints a clean indented key-value section (bold heading, dimmed aligned keys, no heavy box).
+pub fn print_section(heading: &str, rows: &[(&str, String)]) {
+    let h_style = Style::new().bold();
     println!(
         "{}",
-        title_text.if_supports_color(Stream::Stdout, |t| t.style(style))
+        heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
     );
-    let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL_CONDENSED)
-        .apply_modifier(UTF8_ROUND_CORNERS)
-        .set_content_arrangement(ContentArrangement::Dynamic);
-    let colored = stdout_wants_color();
+    let max_key = rows.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
     for (k, v) in rows {
-        let key_cell = if colored {
-            Cell::new(*k).fg(Color::DarkGrey)
-        } else {
-            Cell::new(*k)
-        };
-        table.add_row(vec![key_cell, Cell::new(v)]);
+        let padded = format!("{k:<max_key$}");
+        println!("  {}  {v}", dim(&padded));
     }
-    println!("{table}");
+}
+
+/// Prints a clean indented command list section (bold heading, cyan aligned commands).
+pub fn print_command_section(heading: &str, rows: &[(&str, &str)]) {
+    let h_style = Style::new().bold();
+    println!(
+        "{}",
+        heading.if_supports_color(Stream::Stdout, |t| t.style(h_style))
+    );
+    let max_cmd = rows.iter().map(|(c, _)| c.len()).max().unwrap_or(0);
+    for (cmd, desc) in rows {
+        let padded = format!("{cmd:<max_cmd$}");
+        println!("  {}  {desc}", command(&padded));
+    }
 }
 
 pub fn print_success(msg: &str) {
@@ -106,7 +109,7 @@ pub fn print_error(msg: &str) {
 }
 
 pub fn title(text: &str) -> String {
-    let style = Style::new().blue().bold();
+    let style = Style::new().bold();
     format!(
         "{}",
         text.if_supports_color(Stream::Stdout, |t| t.style(style))
@@ -139,7 +142,7 @@ where
 
     let pb = ProgressBar::new_spinner();
     pb.set_style(
-        ProgressStyle::with_template("{spinner:.magenta.bold} {msg}")
+        ProgressStyle::with_template("{spinner:.cyan} {msg}")
             .unwrap_or_else(|_| ProgressStyle::default_spinner())
             .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", "✓"]),
     );
@@ -210,7 +213,7 @@ pub fn select_option(prompt: &str, items: &[&str], default: usize) -> Result<usi
 
 /// Simple "press Enter when ready" prompt.
 pub fn wait_for_enter(message: &str) -> Result<()> {
-    let style = Style::new().blue().bold();
+    let style = Style::new().bold();
     let icon = "→".if_supports_color(Stream::Stdout, |t| t.style(style));
     print!("{icon} {message}");
     io::stdout().flush()?;

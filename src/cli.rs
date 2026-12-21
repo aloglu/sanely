@@ -1,4 +1,4 @@
-use clap::builder::styling::{AnsiColor, Effects, Styles};
+use clap::builder::styling::{AnsiColor, Effects, Style, Styles};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -6,8 +6,8 @@ use crate::config::AlignmentCorner;
 use crate::presets::{ColorMode, OutputFormat, WorkflowKind};
 
 const CLI_STYLES: Styles = Styles::styled()
-    .header(AnsiColor::Blue.on_default().effects(Effects::BOLD))
-    .usage(AnsiColor::Blue.on_default().effects(Effects::BOLD))
+    .header(Style::new().effects(Effects::BOLD))
+    .usage(Style::new().effects(Effects::BOLD))
     .literal(AnsiColor::Cyan.on_default())
     .placeholder(AnsiColor::BrightBlack.on_default())
     .error(AnsiColor::Red.on_default().effects(Effects::BOLD))

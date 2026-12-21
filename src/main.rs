@@ -64,7 +64,7 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
         let caps = ui::with_spinner(&format!("Reading options for {dev}..."), || {
             query_capabilities(Some(dev))
         })?;
-        print_device_box(dev, None, &caps);
+        print_device_section(dev, None, &caps);
         return Ok(());
     }
 
@@ -82,11 +82,11 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
         })
         .ok();
         if let Some(c) = caps {
-            print_device_box(&dev.id, Some(&model), &c);
+            print_device_section(&dev.id, Some(&model), &c);
         } else {
-            ui::print_kv_box(
+            ui::print_section(
                 &dev.id,
-                &[("Model", model), ("Status", "Could not read options".into())],
+                &[("model", model), ("status", "Could not read options".into())],
             );
         }
         println!();
@@ -95,14 +95,14 @@ fn cmd_devices(specific_device: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn print_device_box(device_id: &str, model: Option<&str>, caps: &sane::ScannerCapabilities) {
+fn print_device_section(device_id: &str, model: Option<&str>, caps: &sane::ScannerCapabilities) {
     let mut rows: Vec<(&str, String)> = Vec::new();
     if let Some(m) = model {
-        rows.push(("Model", m.to_string()));
+        rows.push(("model", m.to_string()));
     }
     if let (Some(w), Some(h)) = (caps.bed_width_mm, caps.bed_height_mm) {
         rows.push((
-            "Glass",
+            "glass",
             format!(
                 "{:.1} x {:.1} cm ({:.1} x {:.1} mm)",
                 w / MM_PER_CM,
@@ -113,26 +113,26 @@ fn print_device_box(device_id: &str, model: Option<&str>, caps: &sane::ScannerCa
         ));
     }
     if !caps.modes.is_empty() {
-        rows.push(("Modes", caps.modes.join(", ")));
+        rows.push(("modes", caps.modes.join(", ")));
     }
     match &caps.resolutions {
         sane::ResolutionSpec::Discrete(vals) => {
             let list: Vec<String> = vals.iter().map(ToString::to_string).collect();
-            rows.push(("DPI", list.join(", ")));
+            rows.push(("dpi", list.join(", ")));
         }
         sane::ResolutionSpec::Range { min, max, step } => {
             let label = match step {
                 Some(s) => format!("{min}..{max} (step {s})"),
                 None => format!("{min}..{max}"),
             };
-            rows.push(("DPI", label));
+            rows.push(("dpi", label));
         }
         sane::ResolutionSpec::Unknown => {}
     }
     if !caps.sources.is_empty() {
-        rows.push(("Sources", caps.sources.join(", ")));
+        rows.push(("sources", caps.sources.join(", ")));
     }
-    ui::print_kv_box(device_id, &rows);
+    ui::print_section(device_id, &rows);
 }
 
 fn cmd_preset(cfg: &mut AppConfig, action: PresetAction) -> Result<()> {
@@ -241,7 +241,7 @@ fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
             .to_string(),
         ));
     }
-    ui::print_kv_box(&format!("Preset: {}", p.name), &rows);
+    ui::print_section(&format!("Preset: {}", p.name), &rows);
     Ok(())
 }
 
@@ -385,10 +385,10 @@ fn cmd_config(cfg: &mut AppConfig, action: ConfigAction) -> Result<()> {
         }
         ConfigAction::Show => {
             let path = config_file_path()?;
-            ui::print_kv_box(
+            ui::print_section(
                 "Global Settings",
                 &[
-                    ("File", path.display().to_string()),
+                    ("file", path.display().to_string()),
                     ("folder", cfg.resolve_output_dir().display().to_string()),
                     (
                         "scanner",
@@ -474,9 +474,9 @@ fn cmd_ocr(action: OcrAction) -> Result<()> {
             if langs.is_empty() {
                 ui::print_note("No OCR languages installed. Install one with: sanely ocr install eng");
             } else {
-                ui::print_kv_box(
+                ui::print_section(
                     "OCR Languages",
-                    &[("Installed", langs.join(", ")), ("Data folder", dir)],
+                    &[("installed", langs.join(", ")), ("folder", dir)],
                 );
             }
         }
@@ -523,28 +523,34 @@ fn resolve_scan_area(
 
 fn print_quick_guide() {
     println!(
-        "{} {}",
+        "{}  {}",
         ui::title(&format!("sanely v{}", self_manage::CURRENT_VERSION)),
-        ui::dim("— Sane command-line scanning for Linux, powered by SANE")
+        ui::dim("Sane command-line scanning for Linux, powered by SANE")
     );
     println!();
 
-    let mut table = ui::new_table(&["Command", "What it does"]);
-    for (cmd, desc) in [
-        ("sanely a4", "Scan an A4 document to PDF"),
-        ("sanely a4 --multi", "Scan multiple pages into one PDF"),
-        ("sanely id", "Scan front & back of an ID card"),
-        ("sanely photo", "Scan and split photos at 600 DPI"),
-        ("sanely a4 --lang tur", "Scan a searchable Turkish PDF"),
-        ("sanely devices", "List connected scanners"),
-        ("sanely presets", "List or manage presets"),
-        ("sanely config show", "View or change global defaults"),
-        ("sanely ocr list", "List or install OCR languages"),
-        ("sanely update / uninstall", "Update or remove sanely"),
-    ] {
-        table.add_row(vec![ui::command_cell(cmd), comfy_table::Cell::new(desc)]);
-    }
-    println!("{table}");
+    ui::print_command_section(
+        "Scanning",
+        &[
+            ("sanely a4", "Scan an A4 document to PDF"),
+            ("sanely a4 --multi", "Scan multiple pages into one PDF"),
+            ("sanely id", "Scan front & back of an ID card"),
+            ("sanely photo", "Scan and split photos at 600 DPI"),
+            ("sanely a4 --lang tur", "Scan a searchable Turkish PDF"),
+        ],
+    );
+    println!();
+    ui::print_command_section(
+        "Management",
+        &[
+            ("sanely devices", "List connected scanners"),
+            ("sanely preset list", "List or manage presets"),
+            ("sanely config show", "View or change global defaults"),
+            ("sanely ocr list", "List or install OCR languages"),
+            ("sanely update / uninstall", "Update or remove sanely"),
+        ],
+    );
+    println!();
     println!("{}", ui::dim("Run `sanely --help` for all options."));
 }
 
@@ -698,7 +704,7 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         rows.push(("Format", format.as_str().to_string()));
         rows.push(("Output", out_path.display().to_string()));
 
-        ui::print_kv_box("Dry Run (no scan executed)", &rows);
+        ui::print_section("Dry Run (no scan executed)", &rows);
         return Ok(());
     }
 
