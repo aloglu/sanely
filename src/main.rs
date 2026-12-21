@@ -14,10 +14,16 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cli::{Cli, Command, ConfigAction, OcrAction, ScanArgs};
-use crate::config::{AlignmentCorner, AppConfig, config_file_path};
+use crate::cli::{Cli, Command, ConfigAction, OcrAction, PresetAction, PresetModifyArgs, ScanArgs};
+use crate::config::{
+    AlignmentCorner, AppConfig, CustomPresetConfig, config_file_path, default_documents_dir,
+    validate_preset_name,
+};
 use crate::output::{ScannedPage, resolve_output_path, save_pages};
-use crate::presets::{MM_PER_CM, OutputFormat, WorkflowKind, parse_dimensions_cm, standard_sizes_mm};
+use crate::presets::{
+    ColorMode, DEFAULT_DOC_DPI, MM_PER_CM, OutputFormat, Preset, WorkflowKind, parse_dimensions_cm,
+    standard_sizes_mm,
+};
 use crate::sane::{
     PrivateWorkspace, ScanRectMm, ScanRequest, compute_scan_rect, list_devices, query_capabilities,
     resolve_sane_mode, scan_page, validate_dpi,
@@ -38,12 +44,13 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let cfg = AppConfig::load()?;
+    let mut cfg = AppConfig::load()?;
 
     match cli.command {
         Some(Command::Devices { device }) => cmd_devices(device.as_deref()),
-        Some(Command::Presets) => cmd_presets(&cfg),
-        Some(Command::Config { action }) => cmd_config(&cfg, action),
+        Some(Command::Preset { action }) => cmd_preset(&mut cfg, action),
+        Some(Command::Presets) => cmd_preset_list(&cfg),
+        Some(Command::Config { action }) => cmd_config(&mut cfg, action),
         Some(Command::Ocr { action }) => cmd_ocr(action),
         None => cmd_scan(&cfg, &cli.scan),
     }
@@ -108,8 +115,36 @@ fn print_capabilities(caps: &sane::ScannerCapabilities) {
     }
 }
 
-fn cmd_presets(cfg: &AppConfig) -> Result<()> {
+fn cmd_preset(cfg: &mut AppConfig, action: PresetAction) -> Result<()> {
+    match action {
+        PresetAction::List => cmd_preset_list(cfg),
+        PresetAction::Show { name } => cmd_preset_show(cfg, &name),
+        PresetAction::Create { name, opts } => cmd_preset_create(cfg, &name, &opts),
+        PresetAction::Edit { name, opts } => cmd_preset_edit(cfg, &name, &opts),
+        PresetAction::Delete { name } => {
+            cfg.delete_preset(&name)?;
+            cfg.save()?;
+            println!("Deleted preset '{}'.", name.trim().to_ascii_lowercase());
+            Ok(())
+        }
+        PresetAction::Reset { name } => {
+            cfg.reset_presets(name.as_deref())?;
+            cfg.save()?;
+            match name {
+                Some(n) => println!("Reset preset '{}' to default.", n.trim().to_ascii_lowercase()),
+                None => println!("Reset all built-in presets to defaults."),
+            }
+            Ok(())
+        }
+    }
+}
+
+fn cmd_preset_list(cfg: &AppConfig) -> Result<()> {
     let presets = cfg.all_presets()?;
+    if presets.is_empty() {
+        println!("No presets found. Run `sanely preset reset` or `sanely preset create`.");
+        return Ok(());
+    }
     println!(
         "{:<10} {:<12} {:<5} {:<6} {:<6} {:<6} {}",
         "PRESET", "SIZE (cm)", "DPI", "MODE", "FORMAT", "CROP", "DESCRIPTION"
@@ -135,7 +170,189 @@ fn cmd_presets(cfg: &AppConfig) -> Result<()> {
     Ok(())
 }
 
-fn cmd_config(cfg: &AppConfig, action: ConfigAction) -> Result<()> {
+fn cmd_preset_show(cfg: &AppConfig, raw_name: &str) -> Result<()> {
+    let all = cfg.all_presets()?;
+    let key = raw_name.trim().to_ascii_lowercase();
+    let p = all
+        .get(&key)
+        .with_context(|| format!("Unknown preset '{raw_name}'."))?;
+
+    println!("Preset:          {}", p.name);
+    println!("Description:     {}", p.description);
+    println!(
+        "Size:            {:.1} x {:.1} cm",
+        p.width_mm / MM_PER_CM,
+        p.height_mm / MM_PER_CM
+    );
+    println!("DPI:             {}", p.dpi);
+    println!("Color mode:      {}", p.color_mode.as_str());
+    println!("Format:          {}", p.format.as_str());
+    println!("Auto-crop:       {}", if p.auto_crop { "on" } else { "off" });
+    println!(
+        "Rounded corners: {}",
+        if p.round_corners_mm > 0.0 {
+            format!("{:.2} mm", p.round_corners_mm)
+        } else {
+            "off".to_string()
+        }
+    );
+    println!("Page margin:     {:.1} mm", p.margin_mm);
+    println!("Rotate:          {} degrees", p.rotate_deg);
+    println!(
+        "OCR:             {}",
+        if p.ocr {
+            match &p.ocr_lang {
+                Some(l) => format!("on ({l})"),
+                None => format!("on ({})", cfg.ocr_lang),
+            }
+        } else {
+            "off".to_string()
+        }
+    );
+    if p.workflow == WorkflowKind::IdCard {
+        println!(
+            "ID sides:        {}",
+            if p.single_sided {
+                "single-sided"
+            } else if p.separate_pages {
+                "front & back (2 pages)"
+            } else {
+                "front & back (1 combined page)"
+            }
+        );
+    }
+    Ok(())
+}
+
+fn cmd_preset_create(cfg: &mut AppConfig, raw_name: &str, opts: &PresetModifyArgs) -> Result<()> {
+    let name = validate_preset_name(raw_name)?;
+    let existing = cfg.all_presets()?;
+    if existing.contains_key(&name) {
+        bail!("Preset '{name}' already exists. Use `sanely preset edit {name}` to change it.");
+    }
+
+    let (width_mm, height_mm) = match &opts.size {
+        Some(s) => parse_dimensions_cm(s)?,
+        None => (standard_sizes_mm::A4_WIDTH, standard_sizes_mm::A4_HEIGHT),
+    };
+    let workflow = opts.workflow.map(Into::into).unwrap_or(WorkflowKind::Document);
+    let mut preset = Preset {
+        name: name.clone(),
+        description: opts.description.clone().unwrap_or_else(|| {
+            format!(
+                "Custom preset ({:.1} x {:.1} cm)",
+                width_mm / MM_PER_CM,
+                height_mm / MM_PER_CM
+            )
+        }),
+        width_mm,
+        height_mm,
+        dpi: opts.dpi.unwrap_or(DEFAULT_DOC_DPI),
+        color_mode: opts.resolved_color_mode().unwrap_or(ColorMode::Color),
+        format: opts.format.map(Into::into).unwrap_or(OutputFormat::Pdf),
+        workflow,
+        auto_crop: !matches!(workflow, WorkflowKind::Document),
+        round_corners_mm: 0.0,
+        margin_mm: 0.0,
+        rotate_deg: 0,
+        ocr: false,
+        ocr_lang: None,
+        single_sided: false,
+        separate_pages: false,
+    };
+
+    apply_preset_modifications(&mut preset, opts)?;
+    cfg.deleted_builtins.remove(&name);
+    cfg.presets.insert(name.clone(), CustomPresetConfig::from(&preset));
+    cfg.save()?;
+    println!("Created preset '{name}'.");
+    Ok(())
+}
+
+fn cmd_preset_edit(cfg: &mut AppConfig, raw_name: &str, opts: &PresetModifyArgs) -> Result<()> {
+    let key = raw_name.trim().to_ascii_lowercase();
+    let existing = cfg.all_presets()?;
+    let mut preset = existing
+        .get(&key)
+        .cloned()
+        .with_context(|| format!("Preset '{raw_name}' does not exist. Use `sanely preset create {key}` first."))?;
+
+    apply_preset_modifications(&mut preset, opts)?;
+    cfg.deleted_builtins.remove(&key);
+    cfg.presets.insert(key.clone(), CustomPresetConfig::from(&preset));
+    cfg.save()?;
+    println!("Updated preset '{key}'.");
+    Ok(())
+}
+
+fn apply_preset_modifications(preset: &mut Preset, opts: &PresetModifyArgs) -> Result<()> {
+    if let Some(desc) = &opts.description {
+        preset.description = desc.clone();
+    }
+    if let Some(size_str) = &opts.size {
+        let (w, h) = parse_dimensions_cm(size_str)?;
+        preset.width_mm = w;
+        preset.height_mm = h;
+    }
+    if let Some(dpi) = opts.dpi {
+        if dpi == 0 {
+            bail!("DPI must be positive.");
+        }
+        preset.dpi = dpi;
+    }
+    if let Some(mode) = opts.resolved_color_mode() {
+        preset.color_mode = mode;
+    }
+    if let Some(fmt) = opts.format {
+        preset.format = fmt.into();
+    }
+    if let Some(wf) = opts.workflow {
+        preset.workflow = wf.into();
+    }
+    if opts.auto_crop {
+        preset.auto_crop = true;
+    } else if opts.no_crop {
+        preset.auto_crop = false;
+    }
+    if opts.no_round_corners {
+        preset.round_corners_mm = 0.0;
+    } else if let Some(rc) = opts.round_corners {
+        preset.round_corners_mm = rc.unwrap_or(standard_sizes_mm::ID1_CORNER_RADIUS);
+    }
+    if let Some(margin) = opts.margin {
+        if !margin.is_finite() || margin < 0.0 {
+            bail!("Margin must be zero or positive.");
+        }
+        preset.margin_mm = margin;
+    }
+    if let Some(deg) = opts.rotate {
+        preset.rotate_deg = deg;
+    }
+    if opts.no_ocr {
+        preset.ocr = false;
+        preset.ocr_lang = None;
+    } else {
+        if opts.ocr || opts.ocr_lang.is_some() {
+            preset.ocr = true;
+        }
+        if let Some(lang) = &opts.ocr_lang {
+            preset.ocr_lang = Some(lang.clone());
+        }
+    }
+    if opts.single_sided {
+        preset.single_sided = true;
+    } else if opts.double_sided {
+        preset.single_sided = false;
+    }
+    if opts.separate_pages {
+        preset.separate_pages = true;
+    } else if opts.combined_page {
+        preset.separate_pages = false;
+    }
+    Ok(())
+}
+
+fn cmd_config(cfg: &mut AppConfig, action: ConfigAction) -> Result<()> {
     match action {
         ConfigAction::Init { force } => {
             let path = AppConfig::write_default_file(force)?;
@@ -148,14 +365,71 @@ fn cmd_config(cfg: &AppConfig, action: ConfigAction) -> Result<()> {
         ConfigAction::Show => {
             let path = config_file_path()?;
             println!("Settings file: {}", path.display());
+            println!("folder:        {}", cfg.resolve_output_dir().display());
             println!(
-                "Default device: {}",
+                "scanner:       {}",
                 cfg.default_device.as_deref().unwrap_or("(auto-detect)")
             );
-            println!("Alignment corner: {}", cfg.alignment_corner.as_str());
-            println!("Output folder: {}", cfg.resolve_output_dir().display());
-            println!("Safety margin: {:.1} mm", cfg.safety_margin_mm);
-            println!("Custom presets: {}", cfg.presets.len());
+            println!("corner:        {}", cfg.alignment_corner.as_str());
+            println!("language:      {}", cfg.ocr_lang);
+        }
+        ConfigAction::Set { key, value } => {
+            match key.trim().to_ascii_lowercase().as_str() {
+                "folder" | "output-dir" | "save" => {
+                    cfg.output_dir = Some(PathBuf::from(&value));
+                    cfg.save()?;
+                    println!("Saved default folder: {value}");
+                }
+                "scanner" | "device" => {
+                    cfg.default_device = Some(value.clone());
+                    cfg.save()?;
+                    println!("Saved default scanner: {value}");
+                }
+                "corner" => {
+                    let corner = AlignmentCorner::parse(&value)?;
+                    cfg.alignment_corner = corner;
+                    cfg.save()?;
+                    println!("Saved default corner: {}", corner.as_str());
+                }
+                "language" | "lang" | "ocr-lang" => {
+                    for part in value.split('+') {
+                        ocr::validate_lang_code(part)?;
+                    }
+                    cfg.ocr_lang = value.clone();
+                    cfg.save()?;
+                    println!("Saved default OCR language: {value}");
+                }
+                _ => bail!(
+                    "Unknown setting '{key}'. Available settings: folder, scanner, corner, language."
+                ),
+            }
+        }
+        ConfigAction::Unset { key } => {
+            match key.trim().to_ascii_lowercase().as_str() {
+                "folder" | "output-dir" | "save" => {
+                    cfg.output_dir = default_documents_dir();
+                    cfg.save()?;
+                    println!("Reset folder to default.");
+                }
+                "scanner" | "device" => {
+                    cfg.default_device = None;
+                    cfg.save()?;
+                    println!("Reset scanner to auto-detect.");
+                }
+                "corner" => {
+                    cfg.alignment_corner = AlignmentCorner::TopLeft;
+                    cfg.save()?;
+                    println!("Reset corner to top-left.");
+                }
+                "language" | "lang" | "ocr-lang" => {
+                    cfg.ocr_lang = "eng".to_string();
+                    cfg.save()?;
+                    println!("Reset OCR language to eng.");
+                }
+                _ => bail!(
+                    "Unknown setting '{key}'. Available settings: folder, scanner, corner, language."
+                ),
+            }
         }
     }
     Ok(())
@@ -233,15 +507,49 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let dpi = args.dpi.unwrap_or(preset.dpi);
     let color_mode = args.resolved_color_mode().unwrap_or(preset.color_mode);
     let format = args.format.map(Into::into).unwrap_or(preset.format);
-    if args.ocr && format != OutputFormat::Pdf {
-        bail!("--ocr only works with PDF output (pass --format pdf or remove --ocr).");
-    }
-    let ocr_lang = args.ocr_lang.as_deref().unwrap_or(&cfg.ocr_lang);
-    let corner_radius_mm = match args.round_corners {
-        None => 0.0,
-        Some(None) => standard_sizes_mm::ID1_CORNER_RADIUS,
-        Some(Some(r)) => r,
+
+    let enable_ocr = if args.no_ocr {
+        false
+    } else if args.ocr || args.ocr_lang.is_some() {
+        true
+    } else {
+        preset.ocr
     };
+    if enable_ocr && format != OutputFormat::Pdf {
+        bail!("--ocr only works with PDF output (pass --format pdf or --no-ocr).");
+    }
+    let ocr_lang = args
+        .ocr_lang
+        .as_deref()
+        .or(preset.ocr_lang.as_deref())
+        .unwrap_or(&cfg.ocr_lang);
+
+    let corner_radius_mm = if args.no_round_corners {
+        0.0
+    } else {
+        match args.round_corners {
+            None => preset.round_corners_mm,
+            Some(None) => standard_sizes_mm::ID1_CORNER_RADIUS,
+            Some(Some(r)) => r,
+        }
+    };
+    let page_margin_mm = args.margin.unwrap_or(preset.margin_mm);
+    let rotate_deg = args.rotate.unwrap_or(preset.rotate_deg);
+    let single_sided = if args.single_sided {
+        true
+    } else if args.double_sided {
+        false
+    } else {
+        preset.single_sided
+    };
+    let separate_pages = if args.separate_pages {
+        true
+    } else if args.combined_page {
+        false
+    } else {
+        preset.separate_pages
+    };
+
     let transparent_corners = format == OutputFormat::Png;
     let device = args.device.clone().or_else(|| cfg.default_device.clone());
     let save_dir = args
@@ -256,7 +564,6 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     } else {
         preset.auto_crop
     };
-    // Scan full glass by default when auto-crop is on and the user did not ask for corner fast mode or fixed --size.
     let use_full_bed = auto_crop && args.corner.is_none() && args.size.is_none();
     let corner: AlignmentCorner = args.corner.map(Into::into).unwrap_or(cfg.alignment_corner);
     let margin_mm = if auto_crop && !use_full_bed {
@@ -312,12 +619,10 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         if corner_radius_mm > 0.0 {
             println!("  Corners:   rounded ({:.2} mm)", corner_radius_mm);
         }
-        if let Some(deg) = args.rotate {
-            if deg != 0 {
-                println!("  Rotate:    {} degrees clockwise", deg);
-            }
+        if rotate_deg != 0 {
+            println!("  Rotate:    {} degrees clockwise", rotate_deg);
         }
-        if args.ocr {
+        if enable_ocr {
             println!("  OCR:       on (language: {})", ocr_lang);
         }
         println!("  Quality:   {} DPI, {} mode", dpi, color_mode.as_str());
@@ -333,10 +638,14 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     if !args.input.is_empty() {
         println!("Loading {} input file(s)...", args.input.len());
         let loaded = input::load_input_images(&args.input, dpi)?;
-        let requested_mode = args.resolved_color_mode();
+        let effective_mode = args.resolved_color_mode().or(if preset.color_mode != ColorMode::Color {
+            Some(preset.color_mode)
+        } else {
+            None
+        });
         let converted: Vec<DynamicImage> = loaded
             .into_iter()
-            .map(|img| match requested_mode {
+            .map(|img| match effective_mode {
                 Some(m) => input::apply_color_mode(img, m),
                 None => img,
             })
@@ -344,13 +653,13 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
 
         if preset.workflow == WorkflowKind::IdCard
             && converted.len() == 2
-            && !args.separate_pages
-            && !args.single_sided
+            && !separate_pages
+            && !single_sided
         {
             let front = crop_single_side(converted[0].clone(), dpi, auto_crop);
             let back = crop_single_side(converted[1].clone(), dpi, auto_crop);
             let combined =
-                compose_id_front_and_back(&front, &back, dpi, args.margin, corner_radius_mm);
+                compose_id_front_and_back(&front, &back, dpi, page_margin_mm, corner_radius_mm);
             pages.push(ScannedPage {
                 image: combined,
                 dpi,
@@ -396,9 +705,9 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
                 &req,
                 &workspace,
                 auto_crop,
-                args.single_sided,
-                args.separate_pages,
-                args.margin,
+                single_sided,
+                separate_pages,
+                page_margin_mm,
                 corner_radius_mm,
                 transparent_corners,
                 &mut raw_paths,
@@ -454,18 +763,16 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         }
     }
 
-    if let Some(deg) = args.rotate {
-        if deg != 0 {
-            for page in &mut pages {
-                page.image = apply_rotation(&page.image, deg);
-            }
+    if rotate_deg != 0 {
+        for page in &mut pages {
+            page.image = apply_rotation(&page.image, rotate_deg);
         }
     }
 
     let dest = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
-    let written = if args.ocr {
+    let written = if enable_ocr {
         println!("Running OCR ({ocr_lang}) to build searchable PDF...");
-        let auto_rotate = args.rotate.is_none();
+        let auto_rotate = args.rotate.is_none() && preset.rotate_deg == 0;
         ocr::save_searchable_pdf(&pages, ocr_lang, auto_rotate, &dest)?;
         vec![dest.clone()]
     } else {

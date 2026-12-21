@@ -2,7 +2,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::config::AlignmentCorner;
-use crate::presets::{ColorMode, OutputFormat};
+use crate::presets::{ColorMode, OutputFormat, WorkflowKind};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -28,9 +28,14 @@ pub enum Command {
         #[arg(long)]
         device: Option<String>,
     },
-    /// List all built-in and custom presets
+    /// Create, edit, delete, or view presets
+    Preset {
+        #[command(subcommand)]
+        action: PresetAction,
+    },
+    /// Shortcut for `sanely preset list`
     Presets,
-    /// Manage the sanely settings file
+    /// View or update global settings (folder, scanner, corner, language)
     Config {
         #[command(subcommand)]
         action: ConfigAction,
@@ -43,13 +48,37 @@ pub enum Command {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum OcrAction {
-    /// List installed OCR languages
+pub enum PresetAction {
+    /// List all active presets
     List,
-    /// Download a high-accuracy Tesseract language pack (for example: eng, tur, deu, fra)
-    Install {
-        /// Tesseract language code (for example: eng, tur, deu, spa)
-        lang: String,
+    /// Show all settings of one preset
+    Show {
+        /// Preset name
+        name: String,
+    },
+    /// Create a new custom preset
+    Create {
+        /// Name for the new preset (for example: receipt, book)
+        name: String,
+        #[command(flatten)]
+        opts: PresetModifyArgs,
+    },
+    /// Edit any built-in or custom preset
+    Edit {
+        /// Preset name to edit (for example: a4, id, receipt)
+        name: String,
+        #[command(flatten)]
+        opts: PresetModifyArgs,
+    },
+    /// Delete any custom or built-in preset
+    Delete {
+        /// Preset name to delete
+        name: String,
+    },
+    /// Restore one built-in preset (or all built-ins) to factory defaults
+    Reset {
+        /// Optional built-in preset name; omit to reset all built-in presets
+        name: Option<String>,
     },
 }
 
@@ -63,8 +92,31 @@ pub enum ConfigAction {
     },
     /// Show the current active settings
     Show,
+    /// Change a global setting (folder, scanner, corner, or language)
+    Set {
+        /// Setting name: folder, scanner, corner, or language
+        key: String,
+        /// New value for the setting
+        value: String,
+    },
+    /// Reset a global setting back to its default (folder, scanner, corner, or language)
+    Unset {
+        /// Setting name to reset
+        key: String,
+    },
     /// Print the settings file path
     Path,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OcrAction {
+    /// List installed OCR languages
+    List,
+    /// Download a high-accuracy Tesseract language pack (for example: eng, tur, deu, fra)
+    Install {
+        /// Tesseract language code (for example: eng, tur, deu, spa)
+        lang: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -116,6 +168,130 @@ impl From<CliFormat> for OutputFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliWorkflow {
+    Document,
+    Id,
+    Photo,
+}
+
+impl From<CliWorkflow> for WorkflowKind {
+    fn from(value: CliWorkflow) -> Self {
+        match value {
+            CliWorkflow::Document => WorkflowKind::Document,
+            CliWorkflow::Id => WorkflowKind::IdCard,
+            CliWorkflow::Photo => WorkflowKind::Photo,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct PresetModifyArgs {
+    /// Short description shown in `sanely presets`
+    #[arg(long)]
+    pub description: Option<String>,
+
+    /// Dimensions in cm as WIDTHxHEIGHT (for example: 10x5 or 21x29.7)
+    #[arg(long, value_name = "WxH")]
+    pub size: Option<String>,
+
+    /// Scan sharpness in DPI (dots per inch)
+    #[arg(long)]
+    pub dpi: Option<u32>,
+
+    /// Color mode (color, gray, or bw)
+    #[arg(long, value_enum, conflicts_with_all = ["color", "gray", "bw"])]
+    pub mode: Option<CliColorMode>,
+
+    /// Shorthand for --mode color
+    #[arg(long, conflicts_with_all = ["gray", "bw"])]
+    pub color: bool,
+
+    /// Shorthand for --mode gray
+    #[arg(long, conflicts_with_all = ["color", "bw"])]
+    pub gray: bool,
+
+    /// Shorthand for --mode bw
+    #[arg(long, conflicts_with_all = ["color", "gray"])]
+    pub bw: bool,
+
+    /// Output file format (pdf, png, or jpeg)
+    #[arg(long, value_enum)]
+    pub format: Option<CliFormat>,
+
+    /// Workflow type (document, id, or photo)
+    #[arg(long, value_enum)]
+    pub workflow: Option<CliWorkflow>,
+
+    /// Enable automatic straightening and cropping
+    #[arg(long, conflicts_with = "no_crop")]
+    pub auto_crop: bool,
+
+    /// Disable automatic straightening and cropping
+    #[arg(long, conflicts_with = "auto_crop")]
+    pub no_crop: bool,
+
+    /// Enable rounded corners (pass --round-corners for 3.18 mm or --round-corners <MM>)
+    #[arg(long, value_name = "MM", conflicts_with = "no_round_corners")]
+    pub round_corners: Option<Option<f64>>,
+
+    /// Disable rounded corners
+    #[arg(long, conflicts_with = "round_corners")]
+    pub no_round_corners: bool,
+
+    /// Outer white page margin in mm for combined layouts
+    #[arg(long)]
+    pub margin: Option<f64>,
+
+    /// Rotate scanned page(s) clockwise by 0, 90, 180, or 270 degrees
+    #[arg(long, value_name = "DEG", value_parser = parse_rotation_degrees)]
+    pub rotate: Option<u16>,
+
+    /// Enable searchable PDF text (OCR) by default
+    #[arg(long, conflicts_with = "no_ocr")]
+    pub ocr: bool,
+
+    /// Disable searchable PDF text (OCR) by default
+    #[arg(long, conflicts_with = "ocr")]
+    pub no_ocr: bool,
+
+    /// OCR language(s) (for example: tur or eng+tur); implies --ocr
+    #[arg(long, alias = "lang", value_name = "LANG", conflicts_with = "no_ocr")]
+    pub ocr_lang: Option<String>,
+
+    /// Scan only one side of an ID card by default
+    #[arg(long, conflicts_with = "double_sided")]
+    pub single_sided: bool,
+
+    /// Scan both sides of an ID card by default
+    #[arg(long, conflicts_with = "single_sided")]
+    pub double_sided: bool,
+
+    /// Save front and back of an ID card as two separate pages
+    #[arg(long, conflicts_with = "combined_page")]
+    pub separate_pages: bool,
+
+    /// Save front and back of an ID card on one combined page
+    #[arg(long, conflicts_with = "separate_pages")]
+    pub combined_page: bool,
+}
+
+impl PresetModifyArgs {
+    pub fn resolved_color_mode(&self) -> Option<ColorMode> {
+        if let Some(m) = self.mode {
+            Some(m.into())
+        } else if self.color {
+            Some(ColorMode::Color)
+        } else if self.gray {
+            Some(ColorMode::Gray)
+        } else if self.bw {
+            Some(ColorMode::Bw)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct ScanArgs {
     /// Preset name (for example: a4, a5, letter, id, passport, photo)
@@ -159,31 +335,47 @@ pub struct ScanArgs {
     pub no_crop: bool,
 
     /// Scan only one side of an ID card (skip flip prompt)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "double_sided")]
     pub single_sided: bool,
 
+    /// Scan both sides of an ID card (overrides preset default)
+    #[arg(long, conflicts_with = "single_sided")]
+    pub double_sided: bool,
+
     /// Save front and back of an ID card as two separate pages instead of one combined page
-    #[arg(long)]
+    #[arg(long, conflicts_with = "combined_page")]
     pub separate_pages: bool,
 
-    /// Outer white page margin in mm for combined layouts (default: 0 for tight edges)
-    #[arg(long, default_value_t = 0.0)]
-    pub margin: f64,
+    /// Save front and back of an ID card on one combined page (overrides preset default)
+    #[arg(long, conflicts_with = "separate_pages")]
+    pub combined_page: bool,
 
-    /// Mask corners into a rounded curve (default: off; pass --round-corners for 3.18 mm or --round-corners <MM>)
-    #[arg(long, value_name = "MM")]
+    /// Outer white page margin in mm for combined layouts
+    #[arg(long)]
+    pub margin: Option<f64>,
+
+    /// Mask corners into a rounded curve (pass --round-corners for 3.18 mm or --round-corners <MM>)
+    #[arg(long, value_name = "MM", conflicts_with = "no_round_corners")]
     pub round_corners: Option<Option<f64>>,
 
-    /// Rotate scanned page(s) clockwise by 90, 180, or 270 degrees
+    /// Disable rounded corners (overrides preset default)
+    #[arg(long, conflicts_with = "round_corners")]
+    pub no_round_corners: bool,
+
+    /// Rotate scanned page(s) clockwise by 0, 90, 180, or 270 degrees
     #[arg(long, value_name = "DEG", value_parser = parse_rotation_degrees)]
     pub rotate: Option<u16>,
 
     /// Add an invisible searchable text layer to PDF output using Tesseract
-    #[arg(long)]
+    #[arg(long, conflicts_with = "no_ocr")]
     pub ocr: bool,
 
-    /// Language(s) for --ocr (for example: eng or eng+tur)
-    #[arg(long, value_name = "LANG")]
+    /// Disable searchable text (OCR) (overrides preset default)
+    #[arg(long, conflicts_with = "ocr")]
+    pub no_ocr: bool,
+
+    /// Language(s) for OCR (for example: tur or eng+tur); implies --ocr
+    #[arg(long, alias = "lang", value_name = "LANG", conflicts_with = "no_ocr")]
     pub ocr_lang: Option<String>,
 
     /// Override output file format (pdf, png, or jpeg)

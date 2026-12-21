@@ -1,11 +1,11 @@
 use anyhow::{Context, Result, bail};
 use directories::{ProjectDirs, UserDirs};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::presets::{ColorMode, OutputFormat, Preset, WorkflowKind, builtin_presets};
+use crate::presets::{ColorMode, MM_PER_CM, OutputFormat, Preset, WorkflowKind, builtin_presets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -22,6 +22,14 @@ impl AlignmentCorner {
             AlignmentCorner::TopRight => "top-right",
         }
     }
+
+    pub fn parse(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "top-left" | "left" => Ok(AlignmentCorner::TopLeft),
+            "top-right" | "right" => Ok(AlignmentCorner::TopRight),
+            _ => bail!("Invalid corner '{s}'. Use 'top-left' or 'top-right'."),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,6 +43,41 @@ pub struct CustomPresetConfig {
     #[serde(default = "default_workflow")]
     pub workflow: WorkflowKind,
     pub auto_crop: Option<bool>,
+    #[serde(default)]
+    pub round_corners_mm: f64,
+    #[serde(default)]
+    pub margin_mm: f64,
+    #[serde(default)]
+    pub rotate_deg: u16,
+    #[serde(default)]
+    pub ocr: bool,
+    pub ocr_lang: Option<String>,
+    #[serde(default)]
+    pub single_sided: bool,
+    #[serde(default)]
+    pub separate_pages: bool,
+}
+
+impl From<&Preset> for CustomPresetConfig {
+    fn from(p: &Preset) -> Self {
+        Self {
+            description: Some(p.description.clone()),
+            width_cm: p.width_mm / MM_PER_CM,
+            height_cm: p.height_mm / MM_PER_CM,
+            dpi: p.dpi,
+            color_mode: p.color_mode,
+            format: p.format,
+            workflow: p.workflow,
+            auto_crop: Some(p.auto_crop),
+            round_corners_mm: p.round_corners_mm,
+            margin_mm: p.margin_mm,
+            rotate_deg: p.rotate_deg,
+            ocr: p.ocr,
+            ocr_lang: p.ocr_lang.clone(),
+            single_sided: p.single_sided,
+            separate_pages: p.separate_pages,
+        }
+    }
 }
 
 fn default_workflow() -> WorkflowKind {
@@ -52,6 +95,8 @@ pub struct AppConfig {
     #[serde(default = "default_ocr_lang")]
     pub ocr_lang: String,
     #[serde(default)]
+    pub deleted_builtins: BTreeSet<String>,
+    #[serde(default)]
     pub presets: BTreeMap<String, CustomPresetConfig>,
 }
 
@@ -67,6 +112,7 @@ impl Default for AppConfig {
             output_dir: default_documents_dir(),
             safety_margin_mm: 0.0,
             ocr_lang: default_ocr_lang(),
+            deleted_builtins: BTreeSet::new(),
             presets: BTreeMap::new(),
         }
     }
@@ -80,6 +126,25 @@ pub fn config_file_path() -> Result<PathBuf> {
     let proj = ProjectDirs::from("", "", "sanely")
         .context("Could not determine the user configuration directory.")?;
     Ok(proj.config_dir().join("config.toml"))
+}
+
+const RESERVED_PRESET_NAMES: &[&str] = &["devices", "preset", "presets", "config", "ocr", "help"];
+
+pub fn validate_preset_name(raw: &str) -> Result<String> {
+    let name = raw.trim().to_ascii_lowercase();
+    if name.is_empty() || name.len() > 32 {
+        bail!("Preset name must be 1 to 32 characters long.");
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        bail!("Preset name '{name}' may only use letters, numbers, '-' and '_'.");
+    }
+    if RESERVED_PRESET_NAMES.contains(&name.as_str()) {
+        bail!("'{name}' is a reserved command name and cannot be used as a preset name.");
+    }
+    Ok(name)
 }
 
 impl AppConfig {
@@ -98,6 +163,19 @@ impl AppConfig {
         Ok(cfg)
     }
 
+    pub fn save(&self) -> Result<PathBuf> {
+        let path = config_file_path()?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create settings directory {}", parent.display())
+            })?;
+        }
+        let body = toml::to_string_pretty(self).context("Failed to serialize settings.")?;
+        fs::write(&path, body)
+            .with_context(|| format!("Failed to write settings file at {}", path.display()))?;
+        Ok(path)
+    }
+
     pub fn write_default_file(force: bool) -> Result<PathBuf> {
         let path = config_file_path()?;
         if path.exists() && !force {
@@ -106,55 +184,17 @@ impl AppConfig {
                 path.display()
             );
         }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("Failed to create settings directory {}", parent.display())
-            })?;
-        }
-
-        let default_dir = default_documents_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| ".".to_string());
-
-        let template = format!(
-            r#"# sanely configuration file
-# Scanner limits (bed size, supported DPI, color modes) are read live from SANE.
-
-# Optional: set a specific SANE device ID (run `sanely devices` to list them).
-# default_device = "airscan:e0:My Scanner"
-
-# Physical corner on your scanner glass where you align items: "top-left" or "top-right".
-alignment_corner = "top-left"
-
-# Default folder where scanned files are saved.
-output_dir = "{default_dir}"
-
-# Extra scan margin in millimeters around presets (useful with auto-crop).
-safety_margin_mm = 0.0
-
-# Default language for optional searchable PDF text (--ocr), for example "eng" or "eng+tur".
-ocr_lang = "eng"
-
-# Example custom preset (uncomment to use with `sanely receipt`):
-# [presets.receipt]
-# description = "Thermal paper receipt (8 x 20 cm)"
-# width_cm = 8.0
-# height_cm = 20.0
-# dpi = 300
-# color_mode = "gray"
-# format = "pdf"
-# workflow = "document"
-"#
-        );
-
-        fs::write(&path, template)
-            .with_context(|| format!("Failed to write settings file at {}", path.display()))?;
-        Ok(path)
+        let cfg = Self::default();
+        cfg.save()
     }
 
-    /// Merges built-in presets with user-defined presets from settings.
+    /// Merges built-in presets (excluding deleted ones) with user-defined presets from settings.
     pub fn all_presets(&self) -> Result<BTreeMap<String, Preset>> {
         let mut map = builtin_presets();
+        for deleted in &self.deleted_builtins {
+            map.remove(&deleted.trim().to_ascii_lowercase());
+        }
+
         for (raw_name, custom) in &self.presets {
             let name = raw_name.trim().to_ascii_lowercase();
             if !custom.width_cm.is_finite()
@@ -162,21 +202,20 @@ ocr_lang = "eng"
                 || custom.width_cm <= 0.0
                 || custom.height_cm <= 0.0
             {
-                bail!("Custom preset '{name}' has invalid dimensions.");
+                bail!("Preset '{name}' has invalid dimensions.");
             }
             if custom.dpi == 0 {
-                bail!("Custom preset '{name}' must have a positive DPI.");
+                bail!("Preset '{name}' must have a positive DPI.");
             }
             map.insert(
                 name.clone(),
                 Preset {
                     name: name.clone(),
-                    description: custom
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| format!("Custom preset ({} x {} cm)", custom.width_cm, custom.height_cm)),
-                    width_mm: custom.width_cm * crate::presets::MM_PER_CM,
-                    height_mm: custom.height_cm * crate::presets::MM_PER_CM,
+                    description: custom.description.clone().unwrap_or_else(|| {
+                        format!("Custom preset ({:.1} x {:.1} cm)", custom.width_cm, custom.height_cm)
+                    }),
+                    width_mm: custom.width_cm * MM_PER_CM,
+                    height_mm: custom.height_cm * MM_PER_CM,
                     dpi: custom.dpi,
                     color_mode: custom.color_mode,
                     format: custom.format,
@@ -184,6 +223,13 @@ ocr_lang = "eng"
                     auto_crop: custom
                         .auto_crop
                         .unwrap_or(!matches!(custom.workflow, WorkflowKind::Document)),
+                    round_corners_mm: custom.round_corners_mm,
+                    margin_mm: custom.margin_mm,
+                    rotate_deg: custom.rotate_deg,
+                    ocr: custom.ocr,
+                    ocr_lang: custom.ocr_lang.clone(),
+                    single_sided: custom.single_sided,
+                    separate_pages: custom.separate_pages,
                 },
             );
         }
@@ -195,5 +241,70 @@ ocr_lang = "eng"
             .clone()
             .or_else(default_documents_dir)
             .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub fn delete_preset(&mut self, name: &str) -> Result<()> {
+        let key = name.trim().to_ascii_lowercase();
+        let builtins = builtin_presets();
+        let existed_custom = self.presets.remove(&key).is_some();
+        let is_builtin = builtins.contains_key(&key);
+
+        if is_builtin {
+            if self.deleted_builtins.contains(&key) && !existed_custom {
+                bail!("Preset '{key}' does not exist.");
+            }
+            self.deleted_builtins.insert(key);
+            return Ok(());
+        }
+
+        if !existed_custom {
+            bail!("Preset '{key}' does not exist.");
+        }
+        Ok(())
+    }
+
+    pub fn reset_presets(&mut self, name: Option<&str>) -> Result<()> {
+        let builtins = builtin_presets();
+        match name {
+            Some(raw) => {
+                let key = raw.trim().to_ascii_lowercase();
+                if !builtins.contains_key(&key) {
+                    bail!("'{key}' is not a built-in preset.");
+                }
+                self.presets.remove(&key);
+                self.deleted_builtins.remove(&key);
+            }
+            None => {
+                for key in builtins.keys() {
+                    self.presets.remove(key);
+                    self.deleted_builtins.remove(key);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supports_editing_deleting_and_resetting_builtin_presets() {
+        let mut cfg = AppConfig::default();
+        assert!(cfg.all_presets().unwrap().contains_key("letter"));
+
+        cfg.delete_preset("letter").unwrap();
+        assert!(!cfg.all_presets().unwrap().contains_key("letter"));
+
+        cfg.reset_presets(Some("letter")).unwrap();
+        assert!(cfg.all_presets().unwrap().contains_key("letter"));
+    }
+
+    #[test]
+    fn rejects_reserved_preset_names() {
+        assert!(validate_preset_name("config").is_err());
+        assert!(validate_preset_name("preset").is_err());
+        assert_eq!(validate_preset_name("Receipt").unwrap(), "receipt");
     }
 }
