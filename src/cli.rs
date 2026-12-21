@@ -43,6 +43,10 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// List connected SANE scanners and their capabilities
+    #[command(after_help = "\
+Examples:
+  sanely devices
+  sanely devices --device \"pixma:04A91912_4C97F2\"")]
     Devices {
         /// Show detailed capabilities for a specific scanner device ID
         #[arg(long)]
@@ -119,6 +123,10 @@ pub enum PresetAction {
         name: String,
     },
     /// Create a new custom preset
+    #[command(after_help = "\
+Examples:
+  sanely preset create receipt --size 8x20 --bw --auto-crop
+  sanely preset create card-png --workflow id --format png --round-corners")]
     Create {
         /// Name for the new preset (for example: receipt, book)
         name: String,
@@ -126,6 +134,10 @@ pub enum PresetAction {
         opts: PresetModifyArgs,
     },
     /// Edit any built-in or custom preset
+    #[command(after_help = "\
+Examples:
+  sanely preset edit id --round-corners
+  sanely preset edit a4 --lang tur")]
     Edit {
         /// Preset name to edit (for example: a4, id, receipt)
         name: String,
@@ -155,6 +167,11 @@ pub enum ConfigAction {
     /// Show the current active settings
     Show,
     /// Change a global setting (folder, scanner, corner, or language)
+    #[command(after_help = "\
+Examples:
+  sanely config set folder ~/Scans
+  sanely config set language tur
+  sanely config set corner top-right")]
     Set {
         /// Setting name: folder, scanner, corner, or language
         key: String,

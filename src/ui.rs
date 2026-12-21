@@ -25,6 +25,10 @@ fn sanely_prompt_theme() -> ColorfulTheme {
     }
 }
 
+fn stdout_wants_color() -> bool {
+    io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
 /// Creates a rounded Unicode table styled consistently across all commands.
 pub fn new_table(headers: &[&str]) -> Table {
     let mut table = Table::new();
@@ -33,9 +37,13 @@ pub fn new_table(headers: &[&str]) -> Table {
         .apply_modifier(UTF8_ROUND_CORNERS)
         .set_content_arrangement(ContentArrangement::Dynamic);
 
+    let colored = stdout_wants_color();
     let header_cells: Vec<Cell> = headers
         .iter()
-        .map(|h| Cell::new(*h).fg(Color::Cyan))
+        .map(|h| {
+            let cell = Cell::new(*h);
+            if colored { cell.fg(Color::Cyan) } else { cell }
+        })
         .collect();
     table.set_header(header_cells);
     table
@@ -53,8 +61,14 @@ pub fn print_kv_box(title_text: &str, rows: &[(&str, String)]) {
         .load_preset(UTF8_FULL_CONDENSED)
         .apply_modifier(UTF8_ROUND_CORNERS)
         .set_content_arrangement(ContentArrangement::Dynamic);
+    let colored = stdout_wants_color();
     for (k, v) in rows {
-        table.add_row(vec![Cell::new(*k).fg(Color::DarkGrey), Cell::new(v)]);
+        let key_cell = if colored {
+            Cell::new(*k).fg(Color::DarkGrey)
+        } else {
+            Cell::new(*k)
+        };
+        table.add_row(vec![key_cell, Cell::new(v)]);
     }
     println!("{table}");
 }

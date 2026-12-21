@@ -176,7 +176,7 @@ fn cmd_preset_list(cfg: &AppConfig) -> Result<()> {
             preset.height_mm / MM_PER_CM
         );
         table.add_row(vec![
-            preset.name.clone(),
+            ui::accent(&preset.name),
             size,
             preset.dpi.to_string(),
             preset.color_mode.as_str().to_string(),
