@@ -130,9 +130,21 @@ pub struct ScanArgs {
     #[arg(long, conflicts_with_all = ["color", "gray"])]
     pub bw: bool,
 
-    /// Override alignment corner on the scanner glass
+    /// Scan only from a specific corner using preset size (faster than full-glass scan)
     #[arg(long, value_enum)]
     pub corner: Option<CliCorner>,
+
+    /// Disable automatic straightening and cropping
+    #[arg(long)]
+    pub no_crop: bool,
+
+    /// Scan only one side of an ID card (skip flip prompt)
+    #[arg(long)]
+    pub single_sided: bool,
+
+    /// Save front and back of an ID card as two separate pages instead of one combined page
+    #[arg(long)]
+    pub separate_pages: bool,
 
     /// Override output file format (pdf, png, or jpeg)
     #[arg(long, value_enum)]

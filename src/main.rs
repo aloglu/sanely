@@ -3,21 +3,27 @@ mod config;
 mod output;
 mod presets;
 mod sane;
+mod vision;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use image::DynamicImage;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::cli::{Cli, Command, ConfigAction, ScanArgs};
-use crate::config::{AppConfig, config_file_path};
+use crate::config::{AlignmentCorner, AppConfig, config_file_path};
 use crate::output::{ScannedPage, resolve_output_path, save_pages};
-use crate::presets::{MM_PER_CM, parse_dimensions_cm};
+use crate::presets::{MM_PER_CM, WorkflowKind, parse_dimensions_cm};
 use crate::sane::{
-    PrivateWorkspace, ScanRequest, compute_scan_rect, list_devices, query_capabilities,
+    PrivateWorkspace, ScanRectMm, ScanRequest, compute_scan_rect, list_devices, query_capabilities,
     resolve_sane_mode, scan_page, validate_dpi,
 };
+use crate::vision::{DetectionOutcome, compose_id_front_and_back, detect_and_crop};
+
+/// Default safety margin (mm) used when scanning a specific corner with auto-crop enabled.
+const CORNER_AUTO_CROP_MARGIN_MM: f64 = 8.0;
 
 fn main() {
     if let Err(err) = run() {
@@ -149,6 +155,33 @@ fn cmd_config(cfg: &AppConfig, action: ConfigAction) -> Result<()> {
     Ok(())
 }
 
+/// Decides the scan area: full glass for place-anywhere auto-crop, or a corner box when requested.
+fn resolve_scan_area(
+    use_full_bed: bool,
+    width_mm: f64,
+    height_mm: f64,
+    margin_mm: f64,
+    corner: AlignmentCorner,
+    bed_w: Option<f64>,
+    bed_h: Option<f64>,
+) -> Result<(ScanRectMm, &'static str)> {
+    if use_full_bed {
+        if let (Some(bw), Some(bh)) = (bed_w, bed_h) {
+            return Ok((
+                ScanRectMm {
+                    left: 0.0,
+                    top: 0.0,
+                    width: bw,
+                    height: bh,
+                },
+                "full-glass (place anywhere)",
+            ));
+        }
+    }
+    let rect = compute_scan_rect(width_mm, height_mm, margin_mm, corner, bed_w, bed_h)?;
+    Ok((rect, corner.as_str()))
+}
+
 fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let Some(preset_arg) = &args.preset else {
         bail!("Missing preset name. Run `sanely presets` to list presets or `sanely --help` for usage.");
@@ -171,7 +204,6 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     };
     let dpi = args.dpi.unwrap_or(preset.dpi);
     let color_mode = args.resolved_color_mode().unwrap_or(preset.color_mode);
-    let corner = args.corner.map(Into::into).unwrap_or(cfg.alignment_corner);
     let format = args.format.map(Into::into).unwrap_or(preset.format);
     let device = args.device.clone().or_else(|| cfg.default_device.clone());
     let save_dir = args
@@ -179,23 +211,34 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         .clone()
         .unwrap_or_else(|| cfg.resolve_output_dir());
 
+    let auto_crop = !args.no_crop;
+    // Scan full glass by default when auto-crop is on and the user did not ask for corner fast mode or fixed --size.
+    let use_full_bed = auto_crop && args.corner.is_none() && args.size.is_none();
+    let corner: AlignmentCorner = args.corner.map(Into::into).unwrap_or(cfg.alignment_corner);
+    let margin_mm = if auto_crop && !use_full_bed {
+        cfg.safety_margin_mm.max(CORNER_AUTO_CROP_MARGIN_MM)
+    } else {
+        cfg.safety_margin_mm
+    };
+
     if args.dry_run {
         let caps = query_capabilities(device.as_deref()).ok();
         let (bed_w, bed_h) = caps
             .as_ref()
             .map(|c| (c.bed_width_mm, c.bed_height_mm))
             .unwrap_or((None, None));
-        let rect = compute_scan_rect(width_mm, height_mm, cfg.safety_margin_mm, corner, bed_w, bed_h)?;
+        let (rect, area_label) =
+            resolve_scan_area(use_full_bed, width_mm, height_mm, margin_mm, corner, bed_w, bed_h)?;
         let out_path = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
 
         println!("Dry run (no scan executed):");
-        println!("  Preset:  {}", preset.name);
+        println!("  Preset:    {}", preset.name);
         println!(
-            "  Device:  {}",
+            "  Device:    {}",
             device.as_deref().unwrap_or("(auto-detect)")
         );
         println!(
-            "  Scanner: {}",
+            "  Scanner:   {}",
             if caps.is_some() {
                 "connected (limits verified via SANE)"
             } else {
@@ -203,26 +246,24 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
             }
         );
         println!(
-            "  Area:    left={:.1} mm, top={:.1} mm, width={:.1} mm, height={:.1} mm ({})",
-            rect.left,
-            rect.top,
-            rect.width,
-            rect.height,
-            corner.as_str()
+            "  Area:      left={:.1} mm, top={:.1} mm, width={:.1} mm, height={:.1} mm ({})",
+            rect.left, rect.top, rect.width, rect.height, area_label
         );
-        println!("  Quality: {} DPI, {} mode", dpi, color_mode.as_str());
-        println!("  Format:  {}", format.as_str());
-        println!("  Output:  {}", out_path.display());
+        println!("  Auto-crop: {}", if auto_crop { "on" } else { "off" });
+        println!("  Quality:   {} DPI, {} mode", dpi, color_mode.as_str());
+        println!("  Format:    {}", format.as_str());
+        println!("  Output:    {}", out_path.display());
         return Ok(());
     }
 
     let caps = query_capabilities(device.as_deref())?;
     validate_dpi(dpi, &caps.resolutions)?;
     let sane_mode = resolve_sane_mode(color_mode, &caps.modes)?;
-    let rect = compute_scan_rect(
+    let (rect, _) = resolve_scan_area(
+        use_full_bed,
         width_mm,
         height_mm,
-        cfg.safety_margin_mm,
+        margin_mm,
         corner,
         caps.bed_width_mm,
         caps.bed_height_mm,
@@ -237,41 +278,49 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     };
 
     let workspace = PrivateWorkspace::new()?;
+    let mut raw_paths: Vec<PathBuf> = Vec::new();
     let mut pages: Vec<ScannedPage> = Vec::new();
-    let mut raw_paths = Vec::new();
 
-    if args.multi {
+    if preset.workflow == WorkflowKind::IdCard && !args.multi && args.pages.is_none() {
+        run_id_workflow(
+            &req,
+            &workspace,
+            auto_crop,
+            args.single_sided,
+            args.separate_pages,
+            &mut raw_paths,
+            &mut pages,
+        )?;
+    } else if args.multi {
+        let allow_multiple = preset.workflow == WorkflowKind::Photo;
         let mut page_num = 1usize;
         loop {
             println!("Scanning page {page_num}...");
-            let bytes = scan_page(&req)?;
-            let raw_path = workspace.write_private_file(&format!("page-{page_num:02}.png"), &bytes)?;
-            let img = image::load_from_memory(&bytes)
-                .context("Failed to decode scanned PNG image from SANE.")?;
-            pages.push(ScannedPage { image: img, dpi });
-            raw_paths.push(raw_path);
+            let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
+            process_captured_image(img, dpi, auto_crop, allow_multiple, &mut pages);
 
-            if !prompt_continue("Press Enter to scan the next page, or type 'q' then Enter to finish: ")? {
+            if !prompt_continue(
+                "Press Enter to scan the next page, or type 'q' then Enter to finish: ",
+            )? {
                 break;
             }
             page_num += 1;
         }
     } else {
+        let allow_multiple = preset.workflow == WorkflowKind::Photo;
         let total = args.pages.unwrap_or(1);
         if total == 0 {
             bail!("Page count must be at least 1.");
         }
         for page_num in 1..=total {
             if page_num > 1 {
-                prompt_enter(&format!("Place page {page_num} on the scanner, then press Enter: "))?;
+                prompt_enter(&format!(
+                    "Place page {page_num} on the scanner, then press Enter: "
+                ))?;
             }
             println!("Scanning page {page_num} of {total}...");
-            let bytes = scan_page(&req)?;
-            let raw_path = workspace.write_private_file(&format!("page-{page_num:02}.png"), &bytes)?;
-            let img = image::load_from_memory(&bytes)
-                .context("Failed to decode scanned PNG image from SANE.")?;
-            pages.push(ScannedPage { image: img, dpi });
-            raw_paths.push(raw_path);
+            let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
+            process_captured_image(img, dpi, auto_crop, allow_multiple, &mut pages);
         }
     }
 
@@ -289,7 +338,113 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     Ok(())
 }
 
-fn copy_raw_files(raw_paths: &[std::path::PathBuf], dest: &Path) -> Result<()> {
+fn capture_and_store(
+    req: &ScanRequest,
+    workspace: &PrivateWorkspace,
+    index: usize,
+    raw_paths: &mut Vec<PathBuf>,
+) -> Result<DynamicImage> {
+    let bytes = scan_page(req)?;
+    let raw_path = workspace.write_private_file(&format!("scan-{index:02}.png"), &bytes)?;
+    raw_paths.push(raw_path);
+    image::load_from_memory(&bytes).context("Failed to decode scanned PNG image from SANE.")
+}
+
+fn process_captured_image(
+    img: DynamicImage,
+    dpi: u32,
+    auto_crop: bool,
+    allow_multiple: bool,
+    pages: &mut Vec<ScannedPage>,
+) {
+    if !auto_crop {
+        pages.push(ScannedPage { image: img, dpi });
+        return;
+    }
+
+    match detect_and_crop(&img, dpi, allow_multiple) {
+        DetectionOutcome::Cropped(items) => {
+            if items.len() > 1 {
+                println!("Detected {} items on the scanner glass.", items.len());
+            }
+            for item in items {
+                pages.push(ScannedPage { image: item, dpi });
+            }
+        }
+        DetectionOutcome::FallbackOriginal => {
+            println!("Note: Could not detect clear edges against the scanner lid. Keeping the full scan.");
+            pages.push(ScannedPage { image: img, dpi });
+        }
+    }
+}
+
+fn crop_single_side(img: DynamicImage, dpi: u32, auto_crop: bool) -> DynamicImage {
+    if !auto_crop {
+        return img;
+    }
+    match detect_and_crop(&img, dpi, false) {
+        DetectionOutcome::Cropped(mut items) if !items.is_empty() => items.remove(0),
+        _ => {
+            println!("Note: Could not detect clear card edges. Keeping the full scan.");
+            img
+        }
+    }
+}
+
+fn run_id_workflow(
+    req: &ScanRequest,
+    workspace: &PrivateWorkspace,
+    auto_crop: bool,
+    single_sided: bool,
+    separate_pages: bool,
+    raw_paths: &mut Vec<PathBuf>,
+    pages: &mut Vec<ScannedPage>,
+) -> Result<()> {
+    println!("Scanning front of ID card...");
+    let raw_front = capture_and_store(req, workspace, 1, raw_paths)?;
+    let front = crop_single_side(raw_front, req.dpi, auto_crop);
+
+    if single_sided {
+        pages.push(ScannedPage {
+            image: front,
+            dpi: req.dpi,
+        });
+        return Ok(());
+    }
+
+    if !prompt_flip_id()? {
+        pages.push(ScannedPage {
+            image: front,
+            dpi: req.dpi,
+        });
+        return Ok(());
+    }
+
+    println!("Scanning back of ID card...");
+    let raw_back = capture_and_store(req, workspace, 2, raw_paths)?;
+    let back = crop_single_side(raw_back, req.dpi, auto_crop);
+
+    if separate_pages {
+        pages.push(ScannedPage {
+            image: front,
+            dpi: req.dpi,
+        });
+        pages.push(ScannedPage {
+            image: back,
+            dpi: req.dpi,
+        });
+    } else {
+        let combined = compose_id_front_and_back(&front, &back, req.dpi);
+        pages.push(ScannedPage {
+            image: combined,
+            dpi: req.dpi,
+        });
+    }
+
+    Ok(())
+}
+
+fn copy_raw_files(raw_paths: &[PathBuf], dest: &Path) -> Result<()> {
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
     let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("scan");
     for (idx, raw) in raw_paths.iter().enumerate() {
@@ -316,4 +471,13 @@ fn prompt_continue(message: &str) -> Result<bool> {
     io::stdin().read_line(&mut line)?;
     let trimmed = line.trim().to_ascii_lowercase();
     Ok(trimmed != "q" && trimmed != "quit" && trimmed != "n" && trimmed != "no")
+}
+
+fn prompt_flip_id() -> Result<bool> {
+    print!("Flip the ID card, then press Enter (or type 's' then Enter for single-sided): ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let trimmed = line.trim().to_ascii_lowercase();
+    Ok(trimmed != "s" && trimmed != "single" && trimmed != "q" && trimmed != "n")
 }

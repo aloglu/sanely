@@ -205,7 +205,9 @@ fn parse_pipe_list(rest: &str) -> Vec<String> {
 fn parse_mm_range(rest: &str) -> Option<(f64, f64)> {
     let cleaned = strip_default_bracket(rest);
     let token = cleaned.split_whitespace().next()?;
-    let without_unit = token.trim_end_matches("mm");
+    // Some backends (such as pixma) prefix ranges with "auto|", e.g. "auto|0..216.069mm".
+    let range_part = token.rsplit('|').next()?;
+    let without_unit = range_part.trim_end_matches("mm");
     let (min_s, max_s) = without_unit.split_once("..")?;
     let min = min_s.parse::<f64>().ok()?;
     let max = max_s.parse::<f64>().ok()?;
@@ -469,6 +471,26 @@ All options specific to device `airscan:e0:Test Scanner':
         );
         assert!(validate_dpi(300, &caps.resolutions).is_ok());
         assert!(validate_dpi(310, &caps.resolutions).is_err());
+    }
+
+    #[test]
+    fn parses_pixma_auto_prefixed_mm_ranges() {
+        let sample = r#"
+    --resolution auto||75|150|300|600dpi [75]
+    --mode auto|Color|Gray|Lineart [Color]
+    -l auto|0..216.069mm [0]
+    -t auto|0..297.011mm [0]
+    -x auto|0..216.069mm [216.069]
+    -y auto|0..297.011mm [297.011]
+"#;
+        let caps = parse_capabilities(sample);
+        assert_eq!(caps.bed_width_mm, Some(216.069));
+        assert_eq!(caps.bed_height_mm, Some(297.011));
+        assert_eq!(caps.modes, vec!["auto", "Color", "Gray", "Lineart"]);
+        assert_eq!(
+            caps.resolutions,
+            ResolutionSpec::Discrete(vec![75, 150, 300, 600])
+        );
     }
 
     #[test]
