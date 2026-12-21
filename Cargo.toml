@@ -1,0 +1,17 @@
+[package]
+name = "sanely"
+version = "0.1.0"
+edition = "2024"
+description = "Fast, secure command-line scanning utility powered by SANE"
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+pdf-writer = "0.12"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+toml = "0.8"
