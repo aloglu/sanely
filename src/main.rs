@@ -176,7 +176,7 @@ fn cmd_preset_list(cfg: &AppConfig) -> Result<()> {
             preset.height_mm / MM_PER_CM
         );
         table.add_row(vec![
-            ui::bold_cell(&preset.name),
+            ui::command_cell(&preset.name),
             comfy_table::Cell::new(size),
             comfy_table::Cell::new(preset.dpi),
             comfy_table::Cell::new(preset.color_mode.as_str()),
@@ -542,7 +542,7 @@ fn print_quick_guide() {
         ("sanely ocr list", "List or install OCR languages"),
         ("sanely update / uninstall", "Update or remove sanely"),
     ] {
-        table.add_row(vec![ui::bold_cell(cmd), comfy_table::Cell::new(desc)]);
+        table.add_row(vec![ui::command_cell(cmd), comfy_table::Cell::new(desc)]);
     }
     println!("{table}");
     println!("{}", ui::dim("Run `sanely --help` for all options."));

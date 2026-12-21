@@ -16,12 +16,11 @@ fn stdout_wants_color() -> bool {
 
 fn sanely_prompt_theme() -> ColorfulTheme {
     ColorfulTheme {
-        prompt_prefix: ConsoleStyle::new().bold().apply_to("?".to_string()),
+        prompt_prefix: ConsoleStyle::new().blue().bold().apply_to("?".to_string()),
         prompt_style: ConsoleStyle::new().bold(),
         success_prefix: ConsoleStyle::new().green().bold().apply_to("✓".to_string()),
-        // Cyan is reserved strictly for active interactive focus.
-        active_item_prefix: ConsoleStyle::new().cyan().bold().apply_to("❯".to_string()),
-        active_item_style: ConsoleStyle::new().cyan().bold(),
+        active_item_prefix: ConsoleStyle::new().magenta().bold().apply_to("❯".to_string()),
+        active_item_style: ConsoleStyle::new().magenta().bold(),
         inactive_item_prefix: ConsoleStyle::new().apply_to(" ".to_string()),
         inactive_item_style: ConsoleStyle::new().dim(),
         values_style: ConsoleStyle::new().green(),
@@ -30,7 +29,7 @@ fn sanely_prompt_theme() -> ColorfulTheme {
     }
 }
 
-/// Creates a rounded Unicode table with plain bold headers (no decorative color).
+/// Creates a rounded Unicode table with blue bold headers.
 pub fn new_table(headers: &[&str]) -> Table {
     let mut table = Table::new();
     table
@@ -44,7 +43,7 @@ pub fn new_table(headers: &[&str]) -> Table {
         .map(|h| {
             let cell = Cell::new(*h);
             if styled {
-                cell.add_attribute(Attribute::Bold)
+                cell.fg(Color::Blue).add_attribute(Attribute::Bold)
             } else {
                 cell
             }
@@ -54,19 +53,19 @@ pub fn new_table(headers: &[&str]) -> Table {
     table
 }
 
-/// Creates a plain bold cell for primary identifiers (commands, preset names).
-pub fn bold_cell(text: &str) -> Cell {
+/// Creates a cyan cell for primary runnable identifiers (commands, preset names).
+pub fn command_cell(text: &str) -> Cell {
     let cell = Cell::new(text);
     if stdout_wants_color() {
-        cell.add_attribute(Attribute::Bold)
+        cell.fg(Color::Cyan)
     } else {
         cell
     }
 }
 
-/// Prints a clean key-value summary table (bold title, dimmed keys).
+/// Prints a clean key-value summary table (blue bold title, dimmed keys).
 pub fn print_kv_box(title_text: &str, rows: &[(&str, String)]) {
-    let style = Style::new().bold();
+    let style = Style::new().blue().bold();
     println!(
         "{}",
         title_text.if_supports_color(Stream::Stdout, |t| t.style(style))
@@ -107,7 +106,7 @@ pub fn print_error(msg: &str) {
 }
 
 pub fn title(text: &str) -> String {
-    let style = Style::new().bold();
+    let style = Style::new().blue().bold();
     format!(
         "{}",
         text.if_supports_color(Stream::Stdout, |t| t.style(style))
@@ -121,15 +120,14 @@ pub fn dim(text: &str) -> String {
     )
 }
 
-pub fn bold(text: &str) -> String {
-    let style = Style::new().bold();
+pub fn command(text: &str) -> String {
     format!(
         "{}",
-        text.if_supports_color(Stream::Stdout, |t| t.style(style))
+        text.if_supports_color(Stream::Stdout, |t| t.cyan())
     )
 }
 
-/// Runs a blocking step with a braille spinner on interactive terminals (cyan = active work).
+/// Runs a blocking step with a braille spinner on interactive terminals.
 pub fn with_spinner<T, F>(message: &str, task: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -141,7 +139,7 @@ where
 
     let pb = ProgressBar::new_spinner();
     pb.set_style(
-        ProgressStyle::with_template("{spinner:.cyan} {msg}")
+        ProgressStyle::with_template("{spinner:.magenta.bold} {msg}")
             .unwrap_or_else(|_| ProgressStyle::default_spinner())
             .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", "✓"]),
     );
@@ -212,7 +210,7 @@ pub fn select_option(prompt: &str, items: &[&str], default: usize) -> Result<usi
 
 /// Simple "press Enter when ready" prompt.
 pub fn wait_for_enter(message: &str) -> Result<()> {
-    let style = Style::new().bold();
+    let style = Style::new().blue().bold();
     let icon = "→".if_supports_color(Stream::Stdout, |t| t.style(style));
     print!("{icon} {message}");
     io::stdout().flush()?;

@@ -85,7 +85,7 @@ pub fn run_update(check_only: bool) -> Result<()> {
         "New version available: v{latest_clean} (current: v{CURRENT_VERSION})."
     ));
     if check_only {
-        println!("Run {} to install it.", ui::bold("sanely update"));
+        println!("Run {} to install it.", ui::command("sanely update"));
         return Ok(());
     }
 
