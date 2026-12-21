@@ -1,5 +1,6 @@
 mod cli;
 mod config;
+mod input;
 mod ocr;
 mod output;
 mod presets;
@@ -265,33 +266,48 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     };
 
     if args.dry_run {
-        let caps = query_capabilities(device.as_deref()).ok();
-        let (bed_w, bed_h) = caps
-            .as_ref()
-            .map(|c| (c.bed_width_mm, c.bed_height_mm))
-            .unwrap_or((None, None));
-        let (rect, area_label) =
-            resolve_scan_area(use_full_bed, width_mm, height_mm, margin_mm, corner, bed_w, bed_h)?;
         let out_path = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
-
         println!("Dry run (no scan executed):");
         println!("  Preset:    {}", preset.name);
-        println!(
-            "  Device:    {}",
-            device.as_deref().unwrap_or("(auto-detect)")
-        );
-        println!(
-            "  Scanner:   {}",
-            if caps.is_some() {
-                "connected (limits verified via SANE)"
-            } else {
-                "not connected (using preset geometry)"
-            }
-        );
-        println!(
-            "  Area:      left={:.1} mm, top={:.1} mm, width={:.1} mm, height={:.1} mm ({})",
-            rect.left, rect.top, rect.width, rect.height, area_label
-        );
+        if !args.input.is_empty() {
+            let names: Vec<String> = args
+                .input
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            println!("  Input:     {}", names.join(", "));
+        } else {
+            let caps = query_capabilities(device.as_deref()).ok();
+            let (bed_w, bed_h) = caps
+                .as_ref()
+                .map(|c| (c.bed_width_mm, c.bed_height_mm))
+                .unwrap_or((None, None));
+            let (rect, area_label) = resolve_scan_area(
+                use_full_bed,
+                width_mm,
+                height_mm,
+                margin_mm,
+                corner,
+                bed_w,
+                bed_h,
+            )?;
+            println!(
+                "  Device:    {}",
+                device.as_deref().unwrap_or("(auto-detect)")
+            );
+            println!(
+                "  Scanner:   {}",
+                if caps.is_some() {
+                    "connected (limits verified via SANE)"
+                } else {
+                    "not connected (using preset geometry)"
+                }
+            );
+            println!(
+                "  Area:      left={:.1} mm, top={:.1} mm, width={:.1} mm, height={:.1} mm ({})",
+                rect.left, rect.top, rect.width, rect.height, area_label
+            );
+        }
         println!("  Auto-crop: {}", if auto_crop { "on" } else { "off" });
         if corner_radius_mm > 0.0 {
             println!("  Corners:   rounded ({:.2} mm)", corner_radius_mm);
@@ -310,90 +326,131 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         return Ok(());
     }
 
-    let caps = query_capabilities(device.as_deref())?;
-    validate_dpi(dpi, &caps.resolutions)?;
-    let sane_mode = resolve_sane_mode(color_mode, &caps.modes)?;
-    let (rect, _) = resolve_scan_area(
-        use_full_bed,
-        width_mm,
-        height_mm,
-        margin_mm,
-        corner,
-        caps.bed_width_mm,
-        caps.bed_height_mm,
-    )?;
-
-    let req = ScanRequest {
-        device,
-        mode: sane_mode,
-        dpi,
-        source: args.source.clone(),
-        rect,
-    };
-
     let workspace = PrivateWorkspace::new()?;
     let mut raw_paths: Vec<PathBuf> = Vec::new();
     let mut pages: Vec<ScannedPage> = Vec::new();
 
-    if preset.workflow == WorkflowKind::IdCard && !args.multi && args.pages.is_none() {
-        run_id_workflow(
-            &req,
-            &workspace,
-            auto_crop,
-            args.single_sided,
-            args.separate_pages,
-            args.margin,
-            corner_radius_mm,
-            transparent_corners,
-            &mut raw_paths,
-            &mut pages,
-        )?;
-    } else if args.multi {
-        let allow_multiple = preset.workflow == WorkflowKind::Photo;
-        let mut page_num = 1usize;
-        loop {
-            println!("Scanning page {page_num}...");
-            let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
-            process_captured_image(
-                img,
-                dpi,
-                auto_crop,
-                allow_multiple,
-                corner_radius_mm,
-                transparent_corners,
-                &mut pages,
-            );
+    if !args.input.is_empty() {
+        println!("Loading {} input file(s)...", args.input.len());
+        let loaded = input::load_input_images(&args.input, dpi)?;
+        let requested_mode = args.resolved_color_mode();
+        let converted: Vec<DynamicImage> = loaded
+            .into_iter()
+            .map(|img| match requested_mode {
+                Some(m) => input::apply_color_mode(img, m),
+                None => img,
+            })
+            .collect();
 
-            if !prompt_continue(
-                "Press Enter to scan the next page, or type 'q' then Enter to finish: ",
-            )? {
-                break;
+        if preset.workflow == WorkflowKind::IdCard
+            && converted.len() == 2
+            && !args.separate_pages
+            && !args.single_sided
+        {
+            let front = crop_single_side(converted[0].clone(), dpi, auto_crop);
+            let back = crop_single_side(converted[1].clone(), dpi, auto_crop);
+            let combined =
+                compose_id_front_and_back(&front, &back, dpi, args.margin, corner_radius_mm);
+            pages.push(ScannedPage {
+                image: combined,
+                dpi,
+            });
+        } else {
+            let allow_multiple = preset.workflow == WorkflowKind::Photo;
+            for img in converted {
+                process_captured_image(
+                    img,
+                    dpi,
+                    auto_crop,
+                    allow_multiple,
+                    corner_radius_mm,
+                    transparent_corners,
+                    &mut pages,
+                );
             }
-            page_num += 1;
         }
     } else {
-        let allow_multiple = preset.workflow == WorkflowKind::Photo;
-        let total = args.pages.unwrap_or(1);
-        if total == 0 {
-            bail!("Page count must be at least 1.");
-        }
-        for page_num in 1..=total {
-            if page_num > 1 {
-                prompt_enter(&format!(
-                    "Place page {page_num} on the scanner, then press Enter: "
-                ))?;
-            }
-            println!("Scanning page {page_num} of {total}...");
-            let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
-            process_captured_image(
-                img,
-                dpi,
+        let caps = query_capabilities(device.as_deref())?;
+        validate_dpi(dpi, &caps.resolutions)?;
+        let sane_mode = resolve_sane_mode(color_mode, &caps.modes)?;
+        let (rect, _) = resolve_scan_area(
+            use_full_bed,
+            width_mm,
+            height_mm,
+            margin_mm,
+            corner,
+            caps.bed_width_mm,
+            caps.bed_height_mm,
+        )?;
+
+        let req = ScanRequest {
+            device,
+            mode: sane_mode,
+            dpi,
+            source: args.source.clone(),
+            rect,
+        };
+
+        if preset.workflow == WorkflowKind::IdCard && !args.multi && args.pages.is_none() {
+            run_id_workflow(
+                &req,
+                &workspace,
                 auto_crop,
-                allow_multiple,
+                args.single_sided,
+                args.separate_pages,
+                args.margin,
                 corner_radius_mm,
                 transparent_corners,
+                &mut raw_paths,
                 &mut pages,
-            );
+            )?;
+        } else if args.multi {
+            let allow_multiple = preset.workflow == WorkflowKind::Photo;
+            let mut page_num = 1usize;
+            loop {
+                println!("Scanning page {page_num}...");
+                let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
+                process_captured_image(
+                    img,
+                    dpi,
+                    auto_crop,
+                    allow_multiple,
+                    corner_radius_mm,
+                    transparent_corners,
+                    &mut pages,
+                );
+
+                if !prompt_continue(
+                    "Press Enter to scan the next page, or type 'q' then Enter to finish: ",
+                )? {
+                    break;
+                }
+                page_num += 1;
+            }
+        } else {
+            let allow_multiple = preset.workflow == WorkflowKind::Photo;
+            let total = args.pages.unwrap_or(1);
+            if total == 0 {
+                bail!("Page count must be at least 1.");
+            }
+            for page_num in 1..=total {
+                if page_num > 1 {
+                    prompt_enter(&format!(
+                        "Place page {page_num} on the scanner, then press Enter: "
+                    ))?;
+                }
+                println!("Scanning page {page_num} of {total}...");
+                let img = capture_and_store(&req, &workspace, page_num, &mut raw_paths)?;
+                process_captured_image(
+                    img,
+                    dpi,
+                    auto_crop,
+                    allow_multiple,
+                    corner_radius_mm,
+                    transparent_corners,
+                    &mut pages,
+                );
+            }
         }
     }
 

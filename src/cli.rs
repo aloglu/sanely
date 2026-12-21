@@ -214,6 +214,16 @@ pub struct ScanArgs {
     #[arg(long, conflicts_with = "pages")]
     pub multi: bool,
 
+    /// Process existing image(s) or PDF(s) instead of scanning from hardware
+    #[arg(
+        short,
+        long,
+        value_name = "FILE",
+        num_args = 1..,
+        conflicts_with_all = ["device", "source", "pages", "multi", "corner"]
+    )]
+    pub input: Vec<PathBuf>,
+
     /// Keep raw scanned PNG files alongside the final output
     #[arg(long)]
     pub keep_raw: bool,

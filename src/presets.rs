@@ -106,7 +106,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             width_mm: A4_WIDTH,
             height_mm: A4_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
-            color_mode: ColorMode::Gray,
+            color_mode: ColorMode::Color,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
             auto_crop: false,
@@ -117,7 +117,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             width_mm: A5_WIDTH,
             height_mm: A5_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
-            color_mode: ColorMode::Gray,
+            color_mode: ColorMode::Color,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
             auto_crop: false,
@@ -128,7 +128,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
             width_mm: LETTER_WIDTH,
             height_mm: LETTER_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
-            color_mode: ColorMode::Gray,
+            color_mode: ColorMode::Color,
             format: OutputFormat::Pdf,
             workflow: WorkflowKind::Document,
             auto_crop: false,
@@ -227,5 +227,8 @@ mod tests {
         assert!(presets["id"].auto_crop);
         assert!(presets["passport"].auto_crop);
         assert!(presets["photo"].auto_crop);
+        for preset in presets.values() {
+            assert_eq!(preset.color_mode, ColorMode::Color);
+        }
     }
 }
