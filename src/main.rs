@@ -296,6 +296,11 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         if corner_radius_mm > 0.0 {
             println!("  Corners:   rounded ({:.2} mm)", corner_radius_mm);
         }
+        if let Some(deg) = args.rotate {
+            if deg != 0 {
+                println!("  Rotate:    {} degrees clockwise", deg);
+            }
+        }
         if args.ocr {
             println!("  OCR:       on (language: {})", ocr_lang);
         }
@@ -392,10 +397,19 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
         }
     }
 
+    if let Some(deg) = args.rotate {
+        if deg != 0 {
+            for page in &mut pages {
+                page.image = apply_rotation(&page.image, deg);
+            }
+        }
+    }
+
     let dest = resolve_output_path(args.output.as_deref(), &save_dir, &preset.name, format)?;
     let written = if args.ocr {
         println!("Running OCR ({ocr_lang}) to build searchable PDF...");
-        ocr::save_searchable_pdf(&pages, ocr_lang, &dest)?;
+        let auto_rotate = args.rotate.is_none();
+        ocr::save_searchable_pdf(&pages, ocr_lang, auto_rotate, &dest)?;
         vec![dest.clone()]
     } else {
         save_pages(&pages, format, &dest)?
@@ -564,6 +578,15 @@ fn prompt_continue(message: &str) -> Result<bool> {
     io::stdin().read_line(&mut line)?;
     let trimmed = line.trim().to_ascii_lowercase();
     Ok(trimmed != "q" && trimmed != "quit" && trimmed != "n" && trimmed != "no")
+}
+
+fn apply_rotation(img: &DynamicImage, degrees: u16) -> DynamicImage {
+    match degrees {
+        90 => img.rotate90(),
+        180 => img.rotate180(),
+        270 => img.rotate270(),
+        _ => img.clone(),
+    }
 }
 
 fn prompt_flip_id() -> Result<bool> {

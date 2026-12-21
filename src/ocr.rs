@@ -302,9 +302,14 @@ fn enhance_for_ocr(img: &DynamicImage) -> DynamicImage {
     DynamicImage::ImageRgb8(out)
 }
 
-/// Builds a searchable PDF using Tesseract with auto-orientation (`osd`), contrast normalization,
+/// Builds a searchable PDF using Tesseract with optional auto-orientation (`osd`), contrast normalization,
 /// LSTM engine (`--oem 1`), and automatic segmentation (`--psm 1`).
-pub fn save_searchable_pdf(pages: &[ScannedPage], lang: &str, dest: &Path) -> Result<()> {
+pub fn save_searchable_pdf(
+    pages: &[ScannedPage],
+    lang: &str,
+    auto_rotate: bool,
+    dest: &Path,
+) -> Result<()> {
     if pages.is_empty() {
         bail!("No scanned pages to save.");
     }
@@ -321,16 +326,23 @@ pub fn save_searchable_pdf(pages: &[ScannedPage], lang: &str, dest: &Path) -> Re
     let mut list_contents = String::new();
 
     for (idx, page) in pages.iter().enumerate() {
-        let probe_path = workspace.path().join(format!("osd-probe-{:02}.png", idx + 1));
         let enhanced = enhance_for_ocr(&page.image);
-        enhanced
-            .save_with_format(&probe_path, ImageFormat::Png)
-            .with_context(|| format!("Failed to prepare page {} for orientation check.", idx + 1))?;
+        let final_img = if auto_rotate {
+            let probe_path = workspace.path().join(format!("osd-probe-{:02}.png", idx + 1));
+            enhanced
+                .save_with_format(&probe_path, ImageFormat::Png)
+                .with_context(|| {
+                    format!("Failed to prepare page {} for orientation check.", idx + 1)
+                })?;
 
-        let rot = detect_orientation_degrees(&probe_path, page.dpi.max(70), tessdata.as_deref());
-        let final_img = if rot != 0 {
-            println!("Auto-rotated page {} by {rot} degrees for OCR.", idx + 1);
-            rotate_upright(&enhanced, rot)
+            let rot =
+                detect_orientation_degrees(&probe_path, page.dpi.max(70), tessdata.as_deref());
+            if rot != 0 {
+                println!("Auto-rotated page {} by {rot} degrees for OCR.", idx + 1);
+                rotate_upright(&enhanced, rot)
+            } else {
+                enhanced
+            }
         } else {
             enhanced
         };
@@ -456,7 +468,7 @@ mod tests {
             image: DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 200, Rgb([255, 255, 255]))),
             dpi: 150,
         };
-        save_searchable_pdf(&[page], "eng", &dest).unwrap();
+        save_searchable_pdf(&[page], "eng", true, &dest).unwrap();
         let bytes = fs::read(&dest).unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
     }

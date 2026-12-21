@@ -174,6 +174,10 @@ pub struct ScanArgs {
     #[arg(long, value_name = "MM")]
     pub round_corners: Option<Option<f64>>,
 
+    /// Rotate scanned page(s) clockwise by 90, 180, or 270 degrees
+    #[arg(long, value_name = "DEG", value_parser = parse_rotation_degrees)]
+    pub rotate: Option<u16>,
+
     /// Add an invisible searchable text layer to PDF output using Tesseract
     #[arg(long)]
     pub ocr: bool,
@@ -217,6 +221,18 @@ pub struct ScanArgs {
     /// Show resolved scan plan without running the scanner
     #[arg(long)]
     pub dry_run: bool,
+}
+
+fn parse_rotation_degrees(s: &str) -> Result<u16, String> {
+    match s.trim() {
+        "0" => Ok(0),
+        "90" => Ok(90),
+        "180" => Ok(180),
+        "270" => Ok(270),
+        _ => Err(format!(
+            "Invalid rotation '{s}'. Choose 0, 90, 180, or 270 degrees."
+        )),
+    }
 }
 
 impl ScanArgs {
