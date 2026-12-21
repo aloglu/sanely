@@ -109,7 +109,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
     let list = [
         Preset {
             name: "a4".into(),
-            description: "Standard A4 document (21.0 x 29.7 cm)".into(),
+            description: "Standard A4 document".into(),
             width_mm: A4_WIDTH,
             height_mm: A4_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
@@ -127,7 +127,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
         },
         Preset {
             name: "a5".into(),
-            description: "Standard A5 document (14.8 x 21.0 cm)".into(),
+            description: "Standard A5 document".into(),
             width_mm: A5_WIDTH,
             height_mm: A5_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
@@ -145,7 +145,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
         },
         Preset {
             name: "letter".into(),
-            description: "US Letter document (21.59 x 27.94 cm)".into(),
+            description: "US Letter document".into(),
             width_mm: LETTER_WIDTH,
             height_mm: LETTER_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
@@ -163,7 +163,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
         },
         Preset {
             name: "id".into(),
-            description: "Standard ID card (8.56 x 5.4 cm)".into(),
+            description: "Front & back ID card".into(),
             width_mm: ID1_WIDTH,
             height_mm: ID1_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
@@ -181,7 +181,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
         },
         Preset {
             name: "passport".into(),
-            description: "Open passport spread (12.5 x 17.6 cm)".into(),
+            description: "Open passport spread".into(),
             width_mm: PASSPORT_WIDTH,
             height_mm: PASSPORT_HEIGHT,
             dpi: DEFAULT_DOC_DPI,
@@ -199,7 +199,7 @@ pub fn builtin_presets() -> BTreeMap<String, Preset> {
         },
         Preset {
             name: "photo".into(),
-            description: "Standard 4x6 photograph (10.16 x 15.24 cm)".into(),
+            description: "Standard 4x6 photograph".into(),
             width_mm: PHOTO_4X6_WIDTH,
             height_mm: PHOTO_4X6_HEIGHT,
             dpi: DEFAULT_PHOTO_DPI,

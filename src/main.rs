@@ -525,7 +525,7 @@ fn print_quick_guide() {
     println!(
         "{} {}",
         ui::title(&format!("sanely v{}", self_manage::CURRENT_VERSION)),
-        ui::dim("— Fast, secure command-line scanning powered by SANE")
+        ui::dim("— Sane command-line scanning for Linux, powered by SANE")
     );
     println!();
 
@@ -533,13 +533,13 @@ fn print_quick_guide() {
     for (cmd, desc) in [
         ("sanely a4", "Scan an A4 document to PDF"),
         ("sanely a4 --multi", "Scan multiple pages into one PDF"),
-        ("sanely id", "Scan front & back of an ID card onto one page"),
-        ("sanely photo", "Scan and auto-split photos at 600 DPI"),
-        ("sanely a4 --lang tur", "Scan a searchable Turkish PDF (OCR)"),
-        ("sanely devices", "List connected scanners and capabilities"),
-        ("sanely presets", "List presets (use `sanely preset` to create/edit/delete)"),
-        ("sanely config show", "View or change defaults (folder, scanner, corner, language)"),
-        ("sanely ocr list", "List or install OCR language packs"),
+        ("sanely id", "Scan front & back of an ID card"),
+        ("sanely photo", "Scan and split photos at 600 DPI"),
+        ("sanely a4 --lang tur", "Scan a searchable Turkish PDF"),
+        ("sanely devices", "List connected scanners"),
+        ("sanely presets", "List or manage presets"),
+        ("sanely config show", "View or change global defaults"),
+        ("sanely ocr list", "List or install OCR languages"),
         ("sanely update / uninstall", "Update or remove sanely"),
     ] {
         table.add_row(vec![ui::accent(cmd), desc.to_string()]);

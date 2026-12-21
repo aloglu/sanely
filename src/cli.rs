@@ -18,7 +18,7 @@ const CLI_STYLES: Styles = Styles::styled()
 #[command(
     name = "sanely",
     version,
-    about = "Fast, secure command-line scanning utility powered by SANE",
+    about = "Sane command-line scanning for Linux, powered by SANE",
     styles = CLI_STYLES,
     after_help = "\
 Examples:

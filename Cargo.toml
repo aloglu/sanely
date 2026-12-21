@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/aloglu/sanely"
-description = "Fast, secure command-line scanning utility powered by SANE"
+description = "Sane command-line scanning for Linux, powered by SANE"
 
 [dependencies]
 anyhow = "1"
