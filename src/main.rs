@@ -5,6 +5,7 @@ mod ocr;
 mod output;
 mod presets;
 mod sane;
+mod self_manage;
 mod vision;
 
 use anyhow::{Context, Result, bail};
@@ -52,6 +53,8 @@ fn run() -> Result<()> {
         Some(Command::Presets) => cmd_preset_list(&cfg),
         Some(Command::Config { action }) => cmd_config(&mut cfg, action),
         Some(Command::Ocr { action }) => cmd_ocr(action),
+        Some(Command::Update { check }) => self_manage::run_update(check),
+        Some(Command::Uninstall { purge, yes }) => self_manage::run_uninstall(purge, yes),
         None => cmd_scan(&cfg, &cli.scan),
     }
 }
@@ -484,9 +487,30 @@ fn resolve_scan_area(
     Ok((rect, corner.as_str()))
 }
 
+fn print_quick_guide() {
+    println!(
+        "sanely v{} — Fast, secure command-line scanning powered by SANE\n",
+        self_manage::CURRENT_VERSION
+    );
+    println!("Quick start:");
+    println!("  sanely a4                         Scan an A4 document to PDF");
+    println!("  sanely a4 --multi                 Scan multiple pages into one PDF");
+    println!("  sanely id                         Scan front & back of an ID card onto one page");
+    println!("  sanely photo                      Scan and auto-split photos at 600 DPI");
+    println!("  sanely a4 --lang tur              Scan a searchable Turkish PDF (OCR)\n");
+    println!("Manage:");
+    println!("  sanely devices                    List connected scanners");
+    println!("  sanely presets                    List presets (use `sanely preset` to create/edit/delete)");
+    println!("  sanely config show                View or change defaults (folder, scanner, corner, language)");
+    println!("  sanely ocr list                   List or install OCR language packs");
+    println!("  sanely update / uninstall         Update or remove sanely\n");
+    println!("Run `sanely --help` for all options.");
+}
+
 fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let Some(preset_arg) = &args.preset else {
-        bail!("Missing preset name. Run `sanely presets` to list presets or `sanely --help` for usage.");
+        print_quick_guide();
+        return Ok(());
     };
 
     let all_presets = cfg.all_presets()?;
@@ -494,9 +518,10 @@ fn cmd_scan(cfg: &AppConfig, args: &ScanArgs) -> Result<()> {
     let preset = all_presets.get(&key).with_context(|| {
         let names: Vec<&str> = all_presets.keys().map(String::as_str).collect();
         format!(
-            "Unknown preset '{}'. Available presets: {}.",
+            "Unknown preset '{}'.\n  Available presets: {}\n  Create a new one:  sanely preset create {} --size 10x5",
             preset_arg,
-            names.join(", ")
+            names.join(", "),
+            key
         )
     })?;
 

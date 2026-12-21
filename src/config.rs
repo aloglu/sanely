@@ -128,7 +128,16 @@ pub fn config_file_path() -> Result<PathBuf> {
     Ok(proj.config_dir().join("config.toml"))
 }
 
-const RESERVED_PRESET_NAMES: &[&str] = &["devices", "preset", "presets", "config", "ocr", "help"];
+const RESERVED_PRESET_NAMES: &[&str] = &[
+    "devices",
+    "preset",
+    "presets",
+    "config",
+    "ocr",
+    "update",
+    "uninstall",
+    "help",
+];
 
 pub fn validate_preset_name(raw: &str) -> Result<String> {
     let name = raw.trim().to_ascii_lowercase();

@@ -9,6 +9,15 @@ use crate::presets::{ColorMode, OutputFormat, WorkflowKind};
     name = "sanely",
     version,
     about = "Fast, secure command-line scanning utility powered by SANE",
+    after_help = "\
+Examples:
+  sanely a4                               Scan an A4 document to PDF
+  sanely a4 --multi                       Scan multiple pages into one PDF
+  sanely id                               Scan front & back of an ID card onto one page
+  sanely id --round-corners               Scan an ID card with rounded corners
+  sanely photo                            Scan and auto-split photos at 600 DPI
+  sanely a4 --lang tur                    Scan a searchable Turkish PDF (OCR)
+  sanely id --input front.png back.png    Process existing image files without a scanner",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true
 )]
@@ -29,6 +38,14 @@ pub enum Command {
         device: Option<String>,
     },
     /// Create, edit, delete, or view presets
+    #[command(after_help = "\
+Examples:
+  sanely preset list
+  sanely preset show id
+  sanely preset create receipt --size 8x20 --bw
+  sanely preset edit id --round-corners
+  sanely preset delete letter
+  sanely preset reset letter")]
     Preset {
         #[command(subcommand)]
         action: PresetAction,
@@ -36,14 +53,40 @@ pub enum Command {
     /// Shortcut for `sanely preset list`
     Presets,
     /// View or update global settings (folder, scanner, corner, language)
+    #[command(after_help = "\
+Examples:
+  sanely config show
+  sanely config set folder ~/Scans
+  sanely config set language tur
+  sanely config unset scanner")]
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
     /// Manage OCR language packs for searchable PDFs
+    #[command(after_help = "\
+Examples:
+  sanely ocr list
+  sanely ocr install tur
+  sanely ocr install deu")]
     Ocr {
         #[command(subcommand)]
         action: OcrAction,
+    },
+    /// Update sanely to the latest GitHub release
+    Update {
+        /// Check for an update without installing it
+        #[arg(long)]
+        check: bool,
+    },
+    /// Remove sanely from this machine
+    Uninstall {
+        /// Also remove your settings and downloaded OCR languages
+        #[arg(long)]
+        purge: bool,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 
