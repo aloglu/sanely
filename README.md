@@ -46,7 +46,7 @@ Run `sanely` with no arguments for a short quick-start card, or `sanely --help` 
 * [`clap`](https://github.com/clap-rs/clap) — Command-line parsing
 * [`image`](https://github.com/image-rs/image) — Image decoding, encoding, and processing
 * [`pdf-writer`](https://github.com/typst/pdf-writer) — Pure-Rust PDF generation
-* [`comfy-table`](https://github.com/Nukesor/comfy-table), [`indicatif`](https://github.com/console-rs/indicatif), [`dialoguer`](https://github.com/console-rs/dialoguer), and [`owo-colors`](https://github.com/owo-colors/owo-colors) — Terminal tables, spinners, prompts, and styling
+* [`indicatif`](https://github.com/console-rs/indicatif), [`dialoguer`](https://github.com/console-rs/dialoguer), and [`owo-colors`](https://github.com/owo-colors/owo-colors) — Terminal spinners, prompts, and styling
 
 ## License
 

@@ -90,8 +90,9 @@ printf '%s\n' "$EXPECTED_LINE" > "$TMP_DIR/expected.sha256"
 (cd "$TMP_DIR" && sha256sum --check --status expected.sha256)
 
 mkdir -p "$INSTALL_DIR"
-chmod 755 "$TMP_DIR/$ASSET"
-mv "$TMP_DIR/$ASSET" "$INSTALL_DIR/sanely"
+cp "$TMP_DIR/$ASSET" "$INSTALL_DIR/.sanely.new"
+chmod 755 "$INSTALL_DIR/.sanely.new"
+mv "$INSTALL_DIR/.sanely.new" "$INSTALL_DIR/sanely"
 
 success "Installed sanely $TAG to $INSTALL_DIR/sanely"
 

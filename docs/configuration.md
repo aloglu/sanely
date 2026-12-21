@@ -22,7 +22,7 @@ sanely config init                      # Write a fresh starter settings file
 | Key | Aliases | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `folder` | `output-dir`, `save` | `~/Documents` | Default folder where output files are saved |
-| `scanner` | `device` | `(auto-detect)` | SANE device ID to use when multiple scanners exist |
+| `scanner` | `device` | `auto-detect` | SANE device ID to use when multiple scanners exist |
 | `corner` | — | `top-left` | Physical corner used in fast `--corner` mode |
 | `language` | `lang`, `ocr-lang` | `eng` | Default Tesseract language for `--ocr` |
 

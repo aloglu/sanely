@@ -338,7 +338,11 @@ fn apply_preset_modifications(preset: &mut Preset, opts: &PresetModifyArgs) -> R
     if opts.no_round_corners {
         preset.round_corners_mm = 0.0;
     } else if let Some(rc) = opts.round_corners {
-        preset.round_corners_mm = rc.unwrap_or(standard_sizes_mm::ID1_CORNER_RADIUS);
+        let radius = rc.unwrap_or(standard_sizes_mm::ID1_CORNER_RADIUS);
+        if !radius.is_finite() || radius < 0.0 {
+            bail!("--round-corners must be zero or positive.");
+        }
+        preset.round_corners_mm = radius;
     }
     if let Some(margin) = opts.margin {
         if !margin.is_finite() || margin < 0.0 {
@@ -357,6 +361,9 @@ fn apply_preset_modifications(preset: &mut Preset, opts: &PresetModifyArgs) -> R
             preset.ocr = true;
         }
         if let Some(lang) = &opts.ocr_lang {
+            for part in lang.split('+') {
+                ocr::validate_lang_code(part)?;
+            }
             preset.ocr_lang = Some(lang.clone());
         }
     }

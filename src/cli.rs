@@ -46,7 +46,7 @@ pub enum Command {
     #[command(after_help = "\
 Examples:
   sanely devices
-  sanely devices --device \"pixma:04A91912_4C97F2\"")]
+  sanely devices --device \"airscan:e0:My Scanner\"")]
     Devices {
         /// Show detailed capabilities for a specific scanner device ID
         #[arg(long)]
