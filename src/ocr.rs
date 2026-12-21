@@ -168,12 +168,10 @@ fn link_system_tessdata_into(local_dir: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("traineddata") {
-            if let Some(name) = path.file_name() {
-                let target = local_dir.join(name);
-                if !target.exists() && target.symlink_metadata().is_err() {
-                    let _ = std::os::unix::fs::symlink(&path, &target);
-                }
+        if let Some(name) = path.file_name() {
+            let target = local_dir.join(name);
+            if !target.exists() && target.symlink_metadata().is_err() {
+                let _ = std::os::unix::fs::symlink(&path, &target);
             }
         }
     }
@@ -314,6 +312,11 @@ pub fn save_searchable_pdf(pages: &[ScannedPage], lang: &str, dest: &Path) -> Re
     verify_languages_installed(lang)?;
 
     let tessdata = active_tessdata_dir();
+    if let (Some(active), Ok(local)) = (&tessdata, local_tessdata_dir()) {
+        if active == &local {
+            link_system_tessdata_into(active);
+        }
+    }
     let workspace = PrivateWorkspace::new()?;
     let mut list_contents = String::new();
 
@@ -405,6 +408,41 @@ mod tests {
 
         let low_conf = "Rotate: 90\nOrientation confidence: 0.40\n";
         assert_eq!(parse_osd_rotation(low_conf), 0);
+    }
+
+    #[test]
+    fn tesseract_creates_searchable_pdf_with_linked_local_tessdata() {
+        if Command::new("tesseract").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let local_tess = dir.path().join("tessdata");
+        fs::create_dir_all(&local_tess).unwrap();
+        link_system_tessdata_into(&local_tess);
+
+        assert!(local_tess.join("configs").exists());
+        assert!(local_tess.join("pdf.ttf").exists());
+
+        let page_path = dir.path().join("page.png");
+        let img = DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 200, Rgb([255, 255, 255])));
+        img.save_with_format(&page_path, ImageFormat::Png).unwrap();
+
+        let out_base = dir.path().join("out");
+        let status = Command::new("tesseract")
+            .arg("--tessdata-dir")
+            .arg(&local_tess)
+            .arg(&page_path)
+            .arg(&out_base)
+            .arg("--dpi")
+            .arg("150")
+            .arg("-l")
+            .arg("eng")
+            .arg("pdf")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pdf_bytes = fs::read(dir.path().join("out.pdf")).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-"));
     }
 
     #[test]
